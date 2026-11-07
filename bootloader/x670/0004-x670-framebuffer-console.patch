@@ -1,6 +1,23 @@
 --- a/board/mediatek/x670/x670.c
 +++ b/board/mediatek/x670/x670.c
-@@ -38,13 +38,30 @@
+@@ -7,6 +7,7 @@
+  */
+ #include <asm/cache.h>
+ #include <asm/io.h>
++#include <asm/global_data.h>
+ #include <asm/system.h>
+ #include <init.h>
+ #include <linux/errno.h>
+@@ -18,6 +19,8 @@
+ 
+ #include "font.h"
+ 
++DECLARE_GLOBAL_DATA_PTR;
++
+ #define X670_FB_BASE       0x76c10000UL
+ #define X670_FB_WIDTH      1080
+ #define X670_FB_HEIGHT     2400
+@@ -38,13 +41,40 @@
  		      unsigned int scale, u32 color);
  static void refresh_panel(void);
  static void fill_screen(u32 color);
@@ -11,7 +28,7 @@
 +
 +#define X670_LOG_BUFFER_SIZE 2048
 +#define X670_LOG_X 48
-+#define X670_LOG_Y 460
++#define X670_LOG_Y 88
 +#define X670_LOG_LINE_STEP 20
 +
 +static char x670_early_log[X670_LOG_BUFFER_SIZE];
@@ -30,12 +47,22 @@
  static int x670_serial_tstc(void) { return 0; }
 -static void x670_serial_putc(const char c) { (void)c; }
 -static void x670_serial_puts(const char *s) { (void)s; }
-+static void x670_serial_putc(const char c) { x670_console_char(c); }
-+static void x670_serial_puts(const char *s) { x670_console_write(s); }
++static void x670_serial_putc(const char c)
++{
++	/* serial_puts() can run before relocation, while this file's BSS is invalid. */
++	if (gd->flags & GD_FLG_RELOC)
++		x670_console_char(c);
++}
++
++static void x670_serial_puts(const char *s)
++{
++	if (gd->flags & GD_FLG_RELOC)
++		x670_console_write(s);
++}
  
  static struct serial_device x670_serial = {
  	.name = "x670-null",
-@@ -73,13 +90,9 @@
+@@ -73,13 +103,9 @@
  
  void x670_usb_status(const char *status)
  {
@@ -52,7 +79,7 @@
  }
  
  void reset_cpu(void)
-@@ -144,6 +157,84 @@
+@@ -144,6 +170,84 @@
  	}
  }
  
@@ -137,14 +164,17 @@
  static void refresh_panel(void)
  {
  	/* Same six writes that made XNU's X670 early framebuffer visible. */
-@@ -163,11 +254,18 @@
- 	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
- 	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
- 	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
+@@ -160,14 +264,18 @@
+ int board_late_init(void)
+ {
+ 	fill_screen(BG);
+-	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
+-	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
+-	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
 -	x670_usb_status("TEST 0: BOARD LATE INIT");
 -	draw_text(48, 368, "WAITING FOR PC", 2, FG);
-+	draw_text(48, 320, "TEST 0: BOARD LATE INIT", 2, ACCENT);
-+	draw_text(48, 368, "FRAMEBUFFER LOGS BELOW", 2, FG);
++	draw_text(48, 24, "X670 U-BOOT LIVE LOG", 2, ACCENT);
++	draw_text(48, 52, "TEST 0: BOARD LATE INIT", 1, FG);
  	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
  	dsb();
  	refresh_panel();
