@@ -17,7 +17,7 @@
  #define X670_FB_BASE       0x76c10000UL
  #define X670_FB_WIDTH      1080
  #define X670_FB_HEIGHT     2400
-@@ -38,13 +41,40 @@
+@@ -38,13 +41,171 @@
  		      unsigned int scale, u32 color);
  static void refresh_panel(void);
  static void fill_screen(u32 color);
@@ -25,23 +25,156 @@
 -/* U-Boot requires a console provider even though this port has no UART yet. */
 +static void x670_console_char(char c);
 +static void x670_console_write(const char *s);
++static void x670_fbcon_init(void);
 +
++#define X670_FBCON_SCALE 2
++#define X670_FBCON_ROWS (X670_FB_HEIGHT / (16 * X670_FBCON_SCALE))
++#define X670_FBCON_COLS (X670_FB_WIDTH / (8 * X670_FBCON_SCALE))
 +#define X670_LOG_BUFFER_SIZE 2048
-+#define X670_LOG_X 48
-+#define X670_LOG_Y 88
-+#define X670_LOG_LINE_STEP 20
++#define X670_FBCON_BG 0xff000000U
++#define X670_FBCON_FG 0xffffffffU
 +
 +static char x670_early_log[X670_LOG_BUFFER_SIZE];
 +static unsigned int x670_early_head;
 +static unsigned int x670_early_count;
-+static unsigned int x670_log_x = X670_LOG_X;
-+static unsigned int x670_log_y = X670_LOG_Y;
++static unsigned int x670_fbcon_col;
++static unsigned int x670_fbcon_row;
 +static unsigned int x670_dirty_first;
 +static unsigned int x670_dirty_last;
 +static bool x670_log_dirty;
 +static bool x670_display_ready;
 +
-+/* Route U-Boot's console into LK's framebuffer, as XNU does after handoff. */
++static void x670_mark_dirty(unsigned int first, unsigned int last)
++{
++	if (!x670_log_dirty) {
++		x670_dirty_first = first;
++		x670_dirty_last = last;
++		x670_log_dirty = true;
++	} else {
++		if (first < x670_dirty_first)
++			x670_dirty_first = first;
++		if (last > x670_dirty_last)
++			x670_dirty_last = last;
++	}
++}
++
++static void x670_flush_console(void)
++{
++	if (!x670_display_ready || !x670_log_dirty)
++		return;
++	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
++			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
++	dsb();
++	x670_log_dirty = false;
++}
++
++static void x670_fbcon_clear_row(unsigned int row)
++{
++	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
++	unsigned int y, x;
++
++	for (y = row * 16 * X670_FBCON_SCALE;
++	     y < (row + 1) * 16 * X670_FBCON_SCALE; y++) {
++		volatile u32 *line = fb + y *
++			(X670_FB_STRIDE / sizeof(u32));
++
++		for (x = 0; x < X670_FB_WIDTH; x++)
++			line[x] = X670_FBCON_BG;
++	}
++	if (x670_display_ready)
++		x670_mark_dirty(row * 16 * X670_FBCON_SCALE,
++				(row + 1) * 16 * X670_FBCON_SCALE);
++}
++
++static void x670_fbcon_newline(void)
++{
++	x670_fbcon_col = 0;
++	x670_fbcon_row = (x670_fbcon_row + 1) % X670_FBCON_ROWS;
++	x670_fbcon_clear_row(x670_fbcon_row);
++	x670_fbcon_clear_row((x670_fbcon_row + 1) % X670_FBCON_ROWS);
++}
++
++static void x670_render_char(char c)
++{
++	unsigned int x, y;
++	unsigned int x0, y0;
++	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
++
++	if (c == '\r') {
++		x670_fbcon_col = 0;
++		return;
++	}
++	if (c == '\n') {
++		x670_fbcon_newline();
++		x670_flush_console();
++		return;
++	}
++	if (c < 0x20 || c > 0x7e)
++		c = '.';
++	if (x670_fbcon_col >= X670_FBCON_COLS)
++		x670_fbcon_newline();
++	x0 = x670_fbcon_col * 8 * X670_FBCON_SCALE;
++	y0 = x670_fbcon_row * 16 * X670_FBCON_SCALE;
++	for (y = 0; y < 16 * X670_FBCON_SCALE; y++) {
++		volatile u32 *line = fb + (y0 + y) *
++			(X670_FB_STRIDE / sizeof(u32)) + x0;
++
++		for (x = 0; x < 8 * X670_FBCON_SCALE; x++)
++			line[x] = X670_FBCON_BG;
++	}
++	draw_char(x0, y0, c, X670_FBCON_SCALE, X670_FBCON_FG);
++	x670_mark_dirty(y0, y0 + 16 * X670_FBCON_SCALE);
++	x670_fbcon_col++;
++}
++
++static void x670_console_char(char c)
++{
++	if (!x670_display_ready) {
++		if (x670_early_count == X670_LOG_BUFFER_SIZE) {
++			x670_early_head = (x670_early_head + 1) %
++				X670_LOG_BUFFER_SIZE;
++			x670_early_count--;
++		}
++		x670_early_log[(x670_early_head + x670_early_count) %
++			X670_LOG_BUFFER_SIZE] = c;
++		x670_early_count++;
++		return;
++	}
++	x670_render_char(c);
++}
++
++static void x670_console_write(const char *s)
++{
++	while (*s)
++		x670_console_char(*s++);
++	x670_flush_console();
++}
++
++static void x670_fbcon_init(void)
++{
++	unsigned int row;
++
++	x670_fbcon_col = 0;
++	x670_fbcon_row = 0;
++	x670_log_dirty = false;
++	for (row = 0; row < X670_FBCON_ROWS; row++)
++		x670_fbcon_clear_row(row);
++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++	dsb();
++	x670_display_ready = true;
++	x670_console_write("X670 U-BOOT framebuffer console\n");
++	while (x670_early_count) {
++		x670_render_char(x670_early_log[x670_early_head]);
++		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
++		x670_early_count--;
++	}
++	x670_flush_console();
++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++	dsb();
++	refresh_panel();
++}
++
++/* Match XNU's fbcon, but do not touch BSS before U-Boot relocation. */
  static int x670_serial_start(void) { return 0; }
  static int x670_serial_getc(void) { return -1; }
  static int x670_serial_tstc(void) { return 0; }
@@ -49,11 +182,9 @@
 -static void x670_serial_puts(const char *s) { (void)s; }
 +static void x670_serial_putc(const char c)
 +{
-+	/* serial_puts() can run before relocation, while this file's BSS is invalid. */
 +	if (gd->flags & GD_FLG_RELOC)
 +		x670_console_char(c);
 +}
-+
 +static void x670_serial_puts(const char *s)
 +{
 +	if (gd->flags & GD_FLG_RELOC)
@@ -62,7 +193,7 @@
  
  static struct serial_device x670_serial = {
  	.name = "x670-null",
-@@ -73,13 +103,9 @@
+@@ -73,13 +234,9 @@
  
  void x670_usb_status(const char *status)
  {
@@ -79,7 +210,7 @@
  }
  
  void reset_cpu(void)
-@@ -144,6 +170,84 @@
+@@ -144,6 +301,84 @@
  	}
  }
  
@@ -164,27 +295,20 @@
  static void refresh_panel(void)
  {
  	/* Same six writes that made XNU's X670 early framebuffer visible. */
-@@ -160,14 +264,18 @@
+@@ -159,15 +394,6 @@
+ 
  int board_late_init(void)
  {
- 	fill_screen(BG);
+-	fill_screen(BG);
 -	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
 -	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
 -	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
 -	x670_usb_status("TEST 0: BOARD LATE INIT");
 -	draw_text(48, 368, "WAITING FOR PC", 2, FG);
-+	draw_text(48, 24, "X670 U-BOOT LIVE LOG", 2, ACCENT);
-+	draw_text(48, 52, "TEST 0: BOARD LATE INIT", 1, FG);
- 	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
- 	dsb();
- 	refresh_panel();
- 	mdelay(50);
-+	x670_display_ready = true;
-+	while (x670_early_count) {
-+		x670_render_char(x670_early_log[x670_early_head]);
-+		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
-+		x670_early_count--;
-+	}
-+	x670_flush_console();
+-	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
+-	dsb();
+-	refresh_panel();
+-	mdelay(50);
++	x670_fbcon_init();
  	return 0;
  }
