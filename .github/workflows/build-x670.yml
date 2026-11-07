@@ -42,6 +42,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0008-x670-run-fastboot-before-cli.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0009-x670-add-musb-udc-node.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0010-x670-init-musb-probe-status.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0011-x670-use-stock-tphy.patch"
 
       - name: Configure and build
         run: |

@@ -1,0 +1,41 @@
+diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
+--- a/drivers/usb/musb-new/mt85xx.c
++++ b/drivers/usb/musb-new/mt85xx.c
+@@ -470,6 +470,7 @@
+ 
+ static const struct mtk_musb_config mt6781_cfg = {
+ 	.config = &musb_config,
++	.use_generic_phy = true,
+ 	.skip_clock_setup = true,
+ };
+ 
+diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
+--- a/arch/arm/dts/x670.dts
++++ b/arch/arm/dts/x670.dts
+@@ -12,9 +12,26 @@
+ 		reg = <0x0 0x10007000 0x0 0x1000>;
+ 	};
+ 
++	usb_phy: usb-phy@11ca0000 {
++		compatible = "mediatek,generic-tphy-v1";
++		reg = <0x0 0x11ca0000 0x0 0x300>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++		status = "okay";
++
++		u2port0: usb-phy@11ca0300 {
++			reg = <0x0 0x11ca0300 0x0 0x100>;
++			#phy-cells = <1>;
++			status = "okay";
++		};
++	};
++
+ 	usb: usb@11200000 {
+ 		compatible = "mediatek,mt6781-usb20";
+ 		reg = <0x0 0x11200000 0x0 0x10000>;
++		phys = <&u2port0 3>;
++		phy-names = "usb";
+ 		dr_mode = "peripheral";
+ 		status = "okay";
+ 	};
