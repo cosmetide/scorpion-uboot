@@ -1,15 +1,61 @@
 diff --git a/cmd/fastboot.c b/cmd/fastboot.c
-index e71f8735..d9103baa 100644
+index e71f8735..9b1240ad 100644
 --- a/cmd/fastboot.c
 +++ b/cmd/fastboot.c
-@@ -101,6 +101,7 @@ static int do_fastboot_usb(int argc, char *const argv[],
+@@ -16,6 +16,12 @@
+ #include <linux/printk.h>
+ #include <linux/stringify.h>
+ 
++#ifdef CONFIG_TARGET_X670
++extern void x670_usb_status(const char *status);
++#else
++#define x670_usb_status(status)	((void)0)
++#endif
++
+ #if CONFIG_IS_ENABLED(NET_LEGACY)
+ static int do_fastboot_udp(int argc, char *const argv[],
+ 			   uintptr_t buf_addr, size_t buf_size)
+@@ -82,27 +88,38 @@ static int do_fastboot_usb(int argc, char *const argv[],
+ 		return CMD_RET_FAILURE;
  	}
  
++	x670_usb_status("USB TEST 1: UDC LOOKUP");
+ 	ret = udc_device_get_by_index(controller_index, &udc);
+ 	if (ret) {
++		x670_usb_status("USB TEST 1 FAILED");
+ 		pr_err("USB init failed: %d\n", ret);
+ 		return CMD_RET_FAILURE;
+ 	}
+ 
++	x670_usb_status("USB TEST 2: GADGET REGISTER");
+ 	g_dnl_clear_detach();
+ 	ret = g_dnl_register("usb_dnl_fastboot");
+-	if (ret)
++	if (ret) {
++		x670_usb_status("USB TEST 2 FAILED");
+ 		return ret;
++	}
+ 
++	x670_usb_status("USB TEST 3: CABLE CHECK");
+ 	if (!g_dnl_board_usb_cable_connected()) {
++		x670_usb_status("USB TEST 3: NO CABLE");
+ 		puts("\rUSB cable not detected.\n" \
+ 		     "Command exit.\n");
+ 		ret = CMD_RET_FAILURE;
+ 		goto exit;
+ 	}
+ 
++	x670_usb_status("USB TEST 4: WAITING FOR PC");
  	while (1) {
+-		if (g_dnl_detach())
 +		watchdog_reset();
- 		if (g_dnl_detach())
++		if (g_dnl_detach()) {
++			x670_usb_status("USB HOST DETACHED");
  			break;
++		}
  		if (ctrlc())
+ 			break;
+ 		schedule();
 diff --git a/drivers/phy/phy-mtk-tphy.c b/drivers/phy/phy-mtk-tphy.c
 index 0a45dc58..625fb9b2 100644
 --- a/drivers/phy/phy-mtk-tphy.c

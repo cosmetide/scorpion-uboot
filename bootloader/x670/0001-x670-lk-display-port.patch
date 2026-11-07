@@ -250,10 +250,10 @@ index 00000000..d8c07b65
 +};
 diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
 new file mode 100644
-index 00000000..9c0bccf5
+index 00000000..a90c2f99
 --- /dev/null
 +++ b/board/mediatek/x670/x670.c
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,179 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Infinix Note 12 G96 (X670, MT6781) first-stage display diagnostic.
@@ -288,84 +288,18 @@ index 00000000..9c0bccf5
 +#define FG                 0xffffffffU
 +#define ACCENT             0xff36d878U
 +
-+static bool x670_display_ready;
-+static unsigned int x670_log_x = 48;
-+static unsigned int x670_log_y = 460;
-+
 +static void draw_char(unsigned int x, unsigned int y, char ch,
 +		      unsigned int scale, u32 color);
++static void draw_text(unsigned int x, unsigned int y, const char *s,
++		      unsigned int scale, u32 color);
 +static void refresh_panel(void);
-+
-+static void x670_log_char(char c)
-+{
-+	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
-+	unsigned int x, y;
-+
-+	if (!x670_display_ready)
-+		return;
-+	if (c == '\r') {
-+		x670_log_x = 48;
-+		return;
-+	}
-+	if (c == '\n' || x670_log_x > X670_FB_WIDTH - 64) {
-+		x670_log_x = 48;
-+		x670_log_y += 20;
-+		if (x670_log_y > X670_FB_HEIGHT - 32) {
-+			for (y = 440; y < X670_FB_HEIGHT; y++) {
-+				volatile u32 *line = fb + y *
-+					(X670_FB_STRIDE / sizeof(u32));
-+
-+				for (x = 0; x < X670_FB_WIDTH; x++)
-+					line[x] = BG;
-+			}
-+			x670_log_y = 460;
-+			flush_dcache_range(X670_FB_BASE + 440 * X670_FB_STRIDE,
-+					   X670_FB_BASE + X670_FB_SIZE);
-+		}
-+		return;
-+	}
-+	if (c < 0x20 || c > 0x7e)
-+		return;
-+	for (y = 0; y < 16; y++) {
-+		volatile u32 *line = fb + (x670_log_y + y) *
-+			(X670_FB_STRIDE / sizeof(u32)) + x670_log_x;
-+
-+		for (x = 0; x < 8; x++)
-+			line[x] = BG;
-+	}
-+	draw_char(x670_log_x, x670_log_y, c, 1, FG);
-+	x670_log_x += 8;
-+}
 +
 +/* U-Boot requires a console provider even though this port has no UART yet. */
 +static int x670_serial_start(void) { return 0; }
 +static int x670_serial_getc(void) { return -1; }
 +static int x670_serial_tstc(void) { return 0; }
-+static void x670_serial_putc(const char c)
-+{
-+	x670_log_char(c);
-+	if (x670_display_ready) {
-+		flush_dcache_range(X670_FB_BASE + x670_log_y * X670_FB_STRIDE,
-+				   X670_FB_BASE + (x670_log_y + 16) *
-+				   X670_FB_STRIDE);
-+		dsb();
-+		refresh_panel();
-+	}
-+}
-+
-+static void x670_serial_puts(const char *s)
-+{
-+	while (*s)
-+		x670_log_char(*s++);
-+	if (x670_display_ready) {
-+		flush_dcache_range(X670_FB_BASE + (x670_log_y - 20) *
-+				   X670_FB_STRIDE,
-+				   X670_FB_BASE + (x670_log_y + 16) *
-+				   X670_FB_STRIDE);
-+		dsb();
-+		refresh_panel();
-+	}
-+}
++static void x670_serial_putc(const char c) { (void)c; }
++static void x670_serial_puts(const char *s) { (void)s; }
 +
 +static struct serial_device x670_serial = {
 +	.name = "x670-null",
@@ -390,6 +324,24 @@ index 00000000..9c0bccf5
 +int g_dnl_board_usb_cable_connected(void)
 +{
 +	return 1;
++}
++
++void x670_usb_status(const char *status)
++{
++	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
++	unsigned int y, x;
++
++	for (y = 440; y < 560; y++) {
++		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32));
++
++		for (x = 0; x < X670_FB_WIDTH; x++)
++			line[x] = BG;
++	}
++	draw_text(48, 460, status, 2, ACCENT);
++	flush_dcache_range(X670_FB_BASE + 440 * X670_FB_STRIDE,
++			   X670_FB_BASE + 560 * X670_FB_STRIDE);
++	dsb();
++	refresh_panel();
 +}
 +
 +void reset_cpu(void)
@@ -479,7 +431,6 @@ index 00000000..9c0bccf5
 +	dsb();
 +	refresh_panel();
 +	mdelay(50);
-+	x670_display_ready = true;
 +	return 0;
 +}
 diff --git a/configs/x670_defconfig b/configs/x670_defconfig
