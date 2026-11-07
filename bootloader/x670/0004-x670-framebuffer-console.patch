@@ -17,8 +17,12 @@
  #define X670_FB_BASE       0x76c10000UL
  #define X670_FB_WIDTH      1080
  #define X670_FB_HEIGHT     2400
-@@ -38,13 +41,171 @@
+@@ -34,17 +37,172 @@
+ 
+ static void draw_char(unsigned int x, unsigned int y, char ch,
  		      unsigned int scale, u32 color);
+-static void draw_text(unsigned int x, unsigned int y, const char *s,
+-		      unsigned int scale, u32 color);
  static void refresh_panel(void);
  static void fill_screen(u32 color);
 -
@@ -157,8 +161,7 @@
 +	x670_fbcon_col = 0;
 +	x670_fbcon_row = 0;
 +	x670_log_dirty = false;
-+	for (row = 0; row < X670_FBCON_ROWS; row++)
-+		x670_fbcon_clear_row(row);
++	fill_screen(X670_FBCON_BG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
 +	x670_display_ready = true;
@@ -193,7 +196,7 @@
  
  static struct serial_device x670_serial = {
  	.name = "x670-null",
-@@ -73,13 +234,9 @@
+@@ -73,13 +231,9 @@
  
  void x670_usb_status(const char *status)
  {
@@ -210,92 +213,23 @@
  }
  
  void reset_cpu(void)
-@@ -144,6 +301,84 @@
+@@ -135,15 +289,6 @@
  	}
  }
  
-+static void x670_flush_console(void)
-+{
-+	if (!x670_display_ready || !x670_log_dirty)
-+		return;
-+	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
-+			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
-+	dsb();
-+	x670_log_dirty = false;
-+}
-+
-+static void x670_next_line(void)
-+{
-+	x670_flush_console();
-+	x670_log_x = X670_LOG_X;
-+	x670_log_y += X670_LOG_LINE_STEP;
-+	if (x670_log_y > X670_FB_HEIGHT - 16)
-+		x670_log_y = X670_LOG_Y;
-+}
-+
-+static void x670_render_char(char c)
-+{
-+	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
-+	unsigned int x, y;
-+
-+	if (c == '\r') {
-+		x670_log_x = X670_LOG_X;
-+		return;
-+	}
-+	if (c == '\n') {
-+		x670_next_line();
-+		x670_flush_console();
-+		return;
-+	}
-+	if (c < 0x20 || c > 0x7e)
-+		return;
-+	if (x670_log_x > X670_FB_WIDTH - 64)
-+		x670_next_line();
-+	for (y = 0; y < 16; y++) {
-+		volatile u32 *line = fb + (x670_log_y + y) *
-+			(X670_FB_STRIDE / sizeof(u32)) + x670_log_x;
-+
-+		for (x = 0; x < 8; x++)
-+			line[x] = BG;
-+	}
-+	draw_char(x670_log_x, x670_log_y, c, 1, FG);
-+	if (!x670_log_dirty) {
-+		x670_dirty_first = x670_log_y;
-+		x670_dirty_last = x670_log_y + 16;
-+		x670_log_dirty = true;
-+	} else if (x670_log_y + 16 > x670_dirty_last) {
-+		x670_dirty_last = x670_log_y + 16;
-+	}
-+	x670_log_x += 8;
-+}
-+
-+static void x670_console_char(char c)
-+{
-+	if (!x670_display_ready) {
-+		if (x670_early_count == X670_LOG_BUFFER_SIZE) {
-+			x670_early_head = (x670_early_head + 1) %
-+				X670_LOG_BUFFER_SIZE;
-+			x670_early_count--;
-+		}
-+		x670_early_log[(x670_early_head + x670_early_count) %
-+			X670_LOG_BUFFER_SIZE] = c;
-+		x670_early_count++;
-+		return;
-+	}
-+	x670_render_char(c);
-+}
-+
-+static void x670_console_write(const char *s)
-+{
-+	while (*s)
-+		x670_console_char(*s++);
-+	x670_flush_console();
-+}
-+
+-static void draw_text(unsigned int x, unsigned int y, const char *s,
+-		      unsigned int scale, u32 color)
+-{
+-	while (*s) {
+-		draw_char(x, y, *s++, scale, color);
+-		x += 8 * scale;
+-	}
+-}
+-
  static void refresh_panel(void)
  {
  	/* Same six writes that made XNU's X670 early framebuffer visible. */
-@@ -159,15 +394,6 @@
+@@ -159,15 +304,6 @@
  
  int board_late_init(void)
  {
