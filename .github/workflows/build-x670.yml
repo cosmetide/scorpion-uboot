@@ -36,10 +36,16 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0002-x670-musb-fastboot.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0003-hakios-ram-loader.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0004-x670-framebuffer-console.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0005-x670-enable-usb-fastboot.patch"
 
       - name: Configure and build
         run: |
           make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- x670_defconfig
+          grep -q "^CONFIG_USB=y$" u-boot/.config
+          grep -q "^CONFIG_USB_GADGET=y$" u-boot/.config
+          grep -q "^CONFIG_DM_USB_GADGET=y$" u-boot/.config
+          grep -q "^CONFIG_USB_FUNCTION_FASTBOOT=y$" u-boot/.config
+          grep -q "^CONFIG_CMD_FASTBOOT=y$" u-boot/.config
           make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" u-boot.bin
           aarch64-linux-gnu-readelf -h u-boot/u-boot | grep -E 'Machine:.*AArch64'
           mkdir -p out
