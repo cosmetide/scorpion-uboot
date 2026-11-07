@@ -1,0 +1,222 @@
+diff --git a/drivers/mmc/mtk-sd.c b/drivers/mmc/mtk-sd.c
+index 0000000..1111111 100644
+@@ -1723,8 +1723,10 @@
+ 
+ static void msdc_ungate_clock(struct msdc_host *host)
+ {
+-	clk_enable(&host->src_clk);
+-	clk_enable(&host->h_clk);
++	if (host->src_clk.dev)
++		clk_enable(&host->src_clk);
++	if (host->h_clk.dev)
++		clk_enable(&host->h_clk);
+ 	if (host->src_clk_cg.dev)
+ 		clk_enable(&host->src_clk_cg);
+ 
+@@ -1748,7 +1750,11 @@
+ 	if (host->dev_comp->use_internal_cd)
+ 		host->builtin_cd = 1;
+ 
++#ifdef CONFIG_TARGET_X670
++	host->src_clk_freq = host->src_clk.dev ? clk_get_rate(&host->src_clk) : 26000000;
++#else
+ 	host->src_clk_freq = clk_get_rate(&host->src_clk);
++#endif
+ 
+ 	if (host->dev_comp->clk_div_bits == 8)
+ 		cfg->f_min = host->src_clk_freq / (4 * 255);
+@@ -1804,10 +1810,21 @@
+ 		return ret;
+ 
+ 	ret = clk_get_by_name(dev, "source", &host->src_clk);
++#ifdef CONFIG_TARGET_X670
++	if (ret < 0) {
++		/* board_late_init already selected the 26 MHz source and enabled gates */
++		memset(&host->src_clk, 0, sizeof(host->src_clk));
++	} else
++#endif
+ 	if (ret < 0)
+ 		return ret;
+ 
+ 	ret = clk_get_by_name(dev, "hclk", &host->h_clk);
++#ifdef CONFIG_TARGET_X670
++	if (ret < 0) {
++		memset(&host->h_clk, 0, sizeof(host->h_clk));
++	} else
++#endif
+ 	if (ret < 0)
+ 		return ret;
+ 
+@@ -2002,6 +2019,7 @@
+ 	{ .compatible = "mediatek,mt8512-mmc", .data = (ulong)&mt8512_compat },
+ 	{ .compatible = "mediatek,mt8516-mmc", .data = (ulong)&mt8516_compat },
+ 	{ .compatible = "mediatek,mt8183-mmc", .data = (ulong)&mt8183_compat },
++	{ .compatible = "mediatek,mt6781-mmc", .data = (ulong)&mt8183_compat },
+ 	{ .compatible = "mediatek,mt8189-mmc", .data = (ulong)&mt8189_compat },
+ 	{}
+ };
+diff --git a/configs/x670_defconfig b/configs/x670_defconfig
+index 0000000..1111111 100644
+@@ -18,8 +18,14 @@
+ CONFIG_SYS_PROMPT="x670> "
+ CONFIG_BOOTDELAY=0
+ CONFIG_USE_BOOTCOMMAND=y
+-CONFIG_BOOTCOMMAND="fastboot usb 0; hakios boot"
++CONFIG_BOOTCOMMAND="mmc dev 0; mmc rescan; fatload mmc 0:1 ${loadaddr} scorpion-boot.img && bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}; fastboot usb 0; hakios boot"
+ CONFIG_BLK=y
++CONFIG_MMC=y
++CONFIG_MMC_MTK=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_FAT=y
++CONFIG_ANDROID_BOOT_IMAGE=y
++CONFIG_CMD_BOOTM=y
+ CONFIG_EFI_LOADER=y
+ CONFIG_EFI_BINARY_EXEC=y
+ CONFIG_CMD_BOOTEFI=y
+@@ -57,5 +63,4 @@
+ # CONFIG_CMD_NET is not set
+ # CONFIG_CMD_USB is not set
+ # CONFIG_USB is not set
+-# CONFIG_MMC is not set
+ # CONFIG_DM_SERIAL is not set
+diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
+index 0000000..1111111 100644
+@@ -6,6 +6,23 @@
+ 	compatible = "infinix,x670", "mediatek,mt6781";
+ 	#address-cells = <2>;
+ 	#size-cells = <2>;
++
++	clk26m: clock-26m {
++		compatible = "fixed-clock";
++		#clock-cells = <0>;
++		clock-frequency = <26000000>;
++	};
++
++	msdc1: mmc@11240000 {
++		compatible = "mediatek,mt6781-mmc";
++		reg = <0x0 0x11240000 0x0 0x10000>,
++		      <0x0 0x11c90000 0x0 0x10000>;
++		clocks = <&clk26m>, <&clk26m>;
++		clock-names = "source", "hclk";
++		bus-width = <4>;
++		max-frequency = <26000000>;
++		status = "okay";
++	};
+ 
+ 	wdt: watchdog@10007000 {
+ 		compatible = "mediatek,mt6781-wdt", "mediatek,mt6589-wdt";
+diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
+index 0000000..1111111 100644
+@@ -158,6 +158,103 @@
+ 	return &x670_serial;
+ }
+ 
++#define X670_PMIC_BASE       0x1000d000UL
++#define X670_PMIC_RDATA      0xc24
++#define X670_PMIC_CMD        0xc20
++#define X670_PMIC_VLDCLR     0xc28
++#define X670_GPIO_BASE       0x10005000UL
++#define X670_IOCFG_BL        0x10002600UL
++#define X670_TOPCKGEN        0x10000000UL
++#define X670_INFRACFG_AO     0x10001000UL
++
++static int x670_pwrap_wait(u32 fsm)
++{
++	unsigned int i;
++
++	for (i = 0; i < 10000; i++) {
++		u32 rdata = readl(X670_PMIC_BASE + X670_PMIC_RDATA);
++
++		if (((rdata >> 16) & 7) == fsm)
++			return 0;
++		udelay(1);
++	}
++	return -ETIMEDOUT;
++}
++
++static int x670_pwrap_read(u16 addr, u16 *value)
++{
++	u32 rdata;
++
++	if (!(readl(X670_PMIC_BASE + X670_PMIC_RDATA) & BIT(22)))
++		return -ENODEV;
++	if (((readl(X670_PMIC_BASE + X670_PMIC_RDATA) >> 16) & 7) == 6)
++		writel(1, X670_PMIC_BASE + X670_PMIC_VLDCLR);
++	if (x670_pwrap_wait(0))
++		return -ETIMEDOUT;
++	writel((u32)(addr >> 1) << 16, X670_PMIC_BASE + X670_PMIC_CMD);
++	if (x670_pwrap_wait(6))
++		return -ETIMEDOUT;
++	rdata = readl(X670_PMIC_BASE + X670_PMIC_RDATA);
++	*value = rdata & 0xffff;
++	writel(1, X670_PMIC_BASE + X670_PMIC_VLDCLR);
++	return 0;
++}
++
++static int x670_pwrap_update(u16 addr, u16 mask, u16 value)
++{
++	u16 old;
++	int ret = x670_pwrap_read(addr, &old);
++
++	if (ret)
++		return ret;
++	if (x670_pwrap_wait(0))
++		return -ETIMEDOUT;
++	writel(BIT(31) | ((u32)(addr >> 1) << 16) |
++	       ((old & ~mask) | (value & mask)),
++	       X670_PMIC_BASE + X670_PMIC_CMD);
++	return x670_pwrap_wait(0);
++}
++
++static int x670_sd_prepare(void)
++{
++	unsigned int pin;
++	u32 value;
++	int ret;
++
++	/* X670 VMC and VMCH: 3.0 V before enabling their outputs. */
++	ret = x670_pwrap_update(0x1e4c, 0x0fff, 0x0b00);
++	if (!ret) ret = x670_pwrap_update(0x1e48, 0x0700, 0x0300);
++	if (!ret) ret = x670_pwrap_update(0x1cc4, 0x0001, 0x0001);
++	if (!ret) ret = x670_pwrap_update(0x1cd8, 0x0001, 0x0001);
++	if (!ret) ret = x670_pwrap_update(0x1d70, 0x0005, 0x0001);
++	if (ret) {
++		printf("X670 SD: PMIC rail setup failed: %d\n", ret);
++		return ret;
++	}
++	mdelay(2);
++
++	/* MSDC1 is GPIO85..90, function 1. Preserve unrelated mux fields. */
++	value = readl(X670_GPIO_BASE + 0x3a0);
++	writel((value & ~0xfff00000U) | 0x11100000U, X670_GPIO_BASE + 0x3a0);
++	value = readl(X670_GPIO_BASE + 0x3b0);
++	writel((value & ~0x00000fffU) | 0x00000111U, X670_GPIO_BASE + 0x3b0);
++	for (pin = 0; pin < 6; pin++) {
++		ulong ies = X670_IOCFG_BL + 0x10 + pin * 0x10;
++		ulong smt = X670_IOCFG_BL + 0x80 + pin * 0x10;
++
++		writel(readl(ies) | 1, ies);
++		writel(readl(smt) | 1, smt);
++	}
++	/* Select the 26 MHz parent and ungate MSDC1 HCLK/source. */
++	writel(7U << 16, X670_TOPCKGEN + 0x78);
++	writel(0, X670_TOPCKGEN + 0x74);
++	writel(1U << 14, X670_TOPCKGEN + 0x04);
++	writel(BIT(4) | BIT(16), X670_INFRACFG_AO + 0x8c);
++	dsb();
++	printf("X670 SD: rails, pinmux and 26 MHz clocks ready\n");
++	return 0;
++}
++
+ int board_init(void)
+ {
+ 	return 0;
+@@ -280,5 +377,6 @@
+ 		x670_early_count--;
+ 	}
+ 	x670_flush_logs();
+-	return 0;
+-}
++	x670_sd_prepare();
++	return 0;
++}

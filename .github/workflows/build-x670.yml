@@ -46,6 +46,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0012-x670-usb-probe-trace.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0013-x670-register-musb-dm-gadget.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0014-x670-musb-ops-order.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0015-x670-msdc1-sd-boot.patch"
 
       - name: Configure and build
         run: |
@@ -55,6 +56,10 @@ jobs:
           grep -q "^CONFIG_DM_USB_GADGET=y$" u-boot/.config
           grep -q "^CONFIG_USB_FUNCTION_FASTBOOT=y$" u-boot/.config
           grep -q "^CONFIG_CMD_FASTBOOT=y$" u-boot/.config
+          grep -q "^CONFIG_MMC=y$" u-boot/.config
+          grep -q "^CONFIG_MMC_MTK=y$" u-boot/.config
+          grep -q "^CONFIG_CMD_FAT=y$" u-boot/.config
+          grep -q "^CONFIG_ANDROID_BOOT_IMAGE=y$" u-boot/.config
           make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" u-boot.bin
           aarch64-linux-gnu-readelf -h u-boot/u-boot | grep -E 'Machine:.*AArch64'
           mkdir -p out
