@@ -38,6 +38,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0004-x670-framebuffer-console.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0005-x670-enable-usb-fastboot.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0006-remove-invalid-watchdog-call.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0007-x670-trace-boot-flow.patch"
 
       - name: Configure and build
         run: |
@@ -63,4 +64,3 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 14
-          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0007-x670-trace-boot-flow.patch"
