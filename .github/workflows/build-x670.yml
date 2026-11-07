@@ -63,3 +63,4 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 14
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0007-x670-trace-boot-flow.patch"

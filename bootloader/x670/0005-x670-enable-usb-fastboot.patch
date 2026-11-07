@@ -1,5 +1,14 @@
 --- a/configs/x670_defconfig
 +++ b/configs/x670_defconfig
+@@ -18,7 +18,7 @@
+ CONFIG_SYS_PROMPT="x670> "
+ CONFIG_BOOTDELAY=0
+ CONFIG_USE_BOOTCOMMAND=y
+-CONFIG_BOOTCOMMAND="fastboot usb 0; hakios boot"
++CONFIG_BOOTCOMMAND="fastboot usb 0"
+ CONFIG_BLK=y
+ CONFIG_EFI_LOADER=y
+ CONFIG_EFI_BINARY_EXEC=y
 @@ -43,6 +43,7 @@
  CONFIG_USB_MUSB_MT85XX=y
  CONFIG_USB_MUSB_PIO_ONLY=y

@@ -1,0 +1,78 @@
+diff --git a/common/board_r.c b/common/board_r.c
+index a397e20959..cdae3a09a3 100644
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -56,6 +56,10 @@
+ #include <timer.h>
+ #include <trace.h>
+ #include <watchdog.h>
++
++#ifdef CONFIG_TARGET_X670
++extern void x670_usb_status(const char *status);
++#endif
+ #include <xen.h>
+ #include <asm/sections.h>
+ #include <dm/root.h>
+@@ -763,6 +767,9 @@ static void initcall_run_r(void)
+ #if CONFIG_IS_ENABLED(NET)
+ 	WATCHDOG_RESET();
+ 	INITCALL(initr_net);
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("TRACE: NET INIT RETURNED");
++#endif
+ #endif
+ #if CONFIG_IS_ENABLED(POST)
+ 	INITCALL(initr_post);
+@@ -773,6 +780,9 @@ static void initcall_run_r(void)
+ 	INITCALL(initr_mem);
+ #endif
+ 	INITCALL(initr_boot_led_on);
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("TRACE: ENTER MAIN LOOP");
++#endif
+ 	INITCALL(run_main_loop);
+ }
+ 
+diff --git a/common/main.c b/common/main.c
+index 4b4504557f..add96ea395 100644
+--- a/common/main.c
++++ b/common/main.c
+@@ -21,6 +21,10 @@
+ #include <efi_loader.h>
+ #include <event.h>
+ 
++#ifdef CONFIG_TARGET_X670
++extern void x670_usb_status(const char *status);
++#endif
++
+ static void run_preboot_environment_command(void)
+ {
+ 	char *p;
+@@ -44,6 +48,10 @@ void main_loop(void)
+ {
+ 	const char *s;
+ 
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("TRACE: MAIN LOOP ENTERED");
++#endif
++
+ 	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
+ 
+ 	if (IS_ENABLED(CONFIG_VERSION_VARIABLE))
+@@ -69,10 +77,16 @@ void main_loop(void)
+ 	process_button_cmds();
+ 
+ 	s = bootdelay_process();
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("TRACE: BOOTDELAY RETURNED");
++#endif
+ 	if (cli_process_fdt(&s))
+ 		cli_secure_boot_cmd(s);
+ 
+ 	autoboot_command(s);
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("TRACE: AUTOBOOT RETURNED");
++#endif
+ 
+ 	/* if standard boot if enabled, assume that it will be able to boot */
+ 	if (IS_ENABLED(CONFIG_BOOTSTD_PROG)) {
