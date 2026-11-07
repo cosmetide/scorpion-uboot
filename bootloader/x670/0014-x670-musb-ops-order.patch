@@ -1,0 +1,54 @@
+diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
+--- a/drivers/usb/musb-new/mt85xx.c
++++ b/drivers/usb/musb-new/mt85xx.c
+@@ -41,24 +41,8 @@
+ #define MTK_USB_COMMON_INT	BIT(2)
+ #define MTK_USB_INT_MASK	(MTK_USB_TX_INT | MTK_USB_RX_INT | \
+ 				 MTK_USB_COMMON_INT)
+ 
+-#if CONFIG_IS_ENABLED(DM_USB_GADGET) && !defined(CONFIG_USB_MUSB_HOST)
+-static int mtk_musb_gadget_handle_interrupts(struct udevice *dev)
+-{
+-	struct mtk_musb_glue *glue = dev_get_priv(dev);
+-	struct musb *musb = glue->mdata.host;
+-
+-	if (IS_ERR_OR_NULL(musb) || !musb->isr)
+-		return -ENODEV;
+-
+-	return musb->isr(0, musb);
+-}
+-
+-static const struct usb_gadget_generic_ops mtk_musb_gadget_ops = {
+-	.handle_interrupts = mtk_musb_gadget_handle_interrupts,
+-};
+-#endif
+ 
+ struct mtk_musb_config {
+ 	struct musb_hdrc_config *config;
+ 	bool use_generic_phy;
+@@ -76,8 +60,25 @@
+ 	struct device dev;
+ };
+ 
+ #define to_mtk_musb_glue(d)	container_of(d, struct mtk_musb_glue, dev)
++
++#if CONFIG_IS_ENABLED(DM_USB_GADGET) && !defined(CONFIG_USB_MUSB_HOST)
++static int mtk_musb_gadget_handle_interrupts(struct udevice *dev)
++{
++	struct mtk_musb_glue *glue = dev_get_priv(dev);
++	struct musb *musb = glue->mdata.host;
++
++	if (IS_ERR_OR_NULL(musb) || !musb->isr)
++		return -ENODEV;
++
++	return musb->isr(0, musb);
++}
++
++static const struct usb_gadget_generic_ops mtk_musb_gadget_ops = {
++	.handle_interrupts = mtk_musb_gadget_handle_interrupts,
++};
++#endif
+ 
+ /******************************************************************************
+  * phy settings
+  ******************************************************************************/
