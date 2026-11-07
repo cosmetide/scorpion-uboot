@@ -1,10 +1,160 @@
 --- a/board/mediatek/x670/x670.c
 +++ b/board/mediatek/x670/x670.c
-@@ -169,6 +169,7 @@
+@@ -38,13 +38,30 @@
+ 		      unsigned int scale, u32 color);
+ static void refresh_panel(void);
+ static void fill_screen(u32 color);
+-
+-/* U-Boot requires a console provider even though this port has no UART yet. */
++static void x670_console_char(char c);
++static void x670_console_write(const char *s);
++
++#define X670_LOG_BUFFER_SIZE 2048
++#define X670_LOG_X 48
++#define X670_LOG_Y 460
++#define X670_LOG_LINE_STEP 20
++
++static char x670_early_log[X670_LOG_BUFFER_SIZE];
++static unsigned int x670_early_head;
++static unsigned int x670_early_count;
++static unsigned int x670_log_x = X670_LOG_X;
++static unsigned int x670_log_y = X670_LOG_Y;
++static unsigned int x670_dirty_first;
++static unsigned int x670_dirty_last;
++static bool x670_log_dirty;
++static bool x670_display_ready;
++
++/* Route U-Boot's console into LK's framebuffer, as XNU does after handoff. */
+ static int x670_serial_start(void) { return 0; }
+ static int x670_serial_getc(void) { return -1; }
+ static int x670_serial_tstc(void) { return 0; }
+-static void x670_serial_putc(const char c) { (void)c; }
+-static void x670_serial_puts(const char *s) { (void)s; }
++static void x670_serial_putc(const char c) { x670_console_char(c); }
++static void x670_serial_puts(const char *s) { x670_console_write(s); }
  
- static void x670_next_line(void)
+ static struct serial_device x670_serial = {
+ 	.name = "x670-null",
+@@ -73,13 +90,9 @@
+ 
+ void x670_usb_status(const char *status)
  {
+-	fill_screen(BG);
+-	draw_text(48, 72, "X670 USB DIAGNOSTIC", 3, FG);
+-	draw_text(48, 156, "MT6781 MUSB / TPHY", 2, ACCENT);
+-	draw_text(48, 260, status, 2, FG);
+-	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
+-	dsb();
+-	refresh_panel();
++	x670_console_write("USB: ");
++	x670_console_write(status);
++	x670_console_write("\n");
+ }
+ 
+ void reset_cpu(void)
+@@ -144,6 +157,84 @@
+ 	}
+ }
+ 
++static void x670_flush_console(void)
++{
++	if (!x670_display_ready || !x670_log_dirty)
++		return;
++	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
++			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
++	dsb();
++	x670_log_dirty = false;
++}
++
++static void x670_next_line(void)
++{
 +	x670_flush_console();
- 	x670_log_x = X670_LOG_X;
- 	x670_log_y += X670_LOG_LINE_STEP;
- 	if (x670_log_y > X670_FB_HEIGHT - 16)
++	x670_log_x = X670_LOG_X;
++	x670_log_y += X670_LOG_LINE_STEP;
++	if (x670_log_y > X670_FB_HEIGHT - 16)
++		x670_log_y = X670_LOG_Y;
++}
++
++static void x670_render_char(char c)
++{
++	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
++	unsigned int x, y;
++
++	if (c == '\r') {
++		x670_log_x = X670_LOG_X;
++		return;
++	}
++	if (c == '\n') {
++		x670_next_line();
++		x670_flush_console();
++		return;
++	}
++	if (c < 0x20 || c > 0x7e)
++		return;
++	if (x670_log_x > X670_FB_WIDTH - 64)
++		x670_next_line();
++	for (y = 0; y < 16; y++) {
++		volatile u32 *line = fb + (x670_log_y + y) *
++			(X670_FB_STRIDE / sizeof(u32)) + x670_log_x;
++
++		for (x = 0; x < 8; x++)
++			line[x] = BG;
++	}
++	draw_char(x670_log_x, x670_log_y, c, 1, FG);
++	if (!x670_log_dirty) {
++		x670_dirty_first = x670_log_y;
++		x670_dirty_last = x670_log_y + 16;
++		x670_log_dirty = true;
++	} else if (x670_log_y + 16 > x670_dirty_last) {
++		x670_dirty_last = x670_log_y + 16;
++	}
++	x670_log_x += 8;
++}
++
++static void x670_console_char(char c)
++{
++	if (!x670_display_ready) {
++		if (x670_early_count == X670_LOG_BUFFER_SIZE) {
++			x670_early_head = (x670_early_head + 1) %
++				X670_LOG_BUFFER_SIZE;
++			x670_early_count--;
++		}
++		x670_early_log[(x670_early_head + x670_early_count) %
++			X670_LOG_BUFFER_SIZE] = c;
++		x670_early_count++;
++		return;
++	}
++	x670_render_char(c);
++}
++
++static void x670_console_write(const char *s)
++{
++	while (*s)
++		x670_console_char(*s++);
++	x670_flush_console();
++}
++
+ static void refresh_panel(void)
+ {
+ 	/* Same six writes that made XNU's X670 early framebuffer visible. */
+@@ -163,11 +254,18 @@
+ 	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
+ 	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
+ 	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
+-	x670_usb_status("TEST 0: BOARD LATE INIT");
+-	draw_text(48, 368, "WAITING FOR PC", 2, FG);
++	draw_text(48, 320, "TEST 0: BOARD LATE INIT", 2, ACCENT);
++	draw_text(48, 368, "FRAMEBUFFER LOGS BELOW", 2, FG);
+ 	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
+ 	dsb();
+ 	refresh_panel();
+ 	mdelay(50);
++	x670_display_ready = true;
++	while (x670_early_count) {
++		x670_render_char(x670_early_log[x670_early_head]);
++		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
++		x670_early_count--;
++	}
++	x670_flush_console();
+ 	return 0;
+ }
