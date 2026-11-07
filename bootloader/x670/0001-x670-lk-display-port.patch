@@ -419,7 +419,7 @@ index 00000000..b0b03a95
 +	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
 +	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
 +	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
-+	draw_text(48, 320, "USB FASTBOOT STARTING", 2, ACCENT);
++	x670_usb_status("TEST 0: BOARD LATE INIT");
 +	draw_text(48, 368, "WAITING FOR PC", 2, FG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
@@ -929,7 +929,7 @@ index 00000000..3ad4d083
 ++	draw_text(48, 72, "X670 U-BOOT TEST 1", 3, FG);
 ++	draw_text(48, 156, "LK HANDOFF OK", 3, ACCENT);
 ++	draw_text(48, 240, "MT6781 / 8GB RAM", 2, FG);
-++	draw_text(48, 320, "USB FASTBOOT STARTING", 2, ACCENT);
+++	x670_usb_status("TEST 0: BOARD LATE INIT");
 ++	draw_text(48, 368, "WAITING FOR PC", 2, FG);
 ++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 ++	dsb();
