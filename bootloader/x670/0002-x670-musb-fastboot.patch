@@ -1,3 +1,15 @@
+diff --git a/cmd/fastboot.c b/cmd/fastboot.c
+index e71f8735..d9103baa 100644
+--- a/cmd/fastboot.c
++++ b/cmd/fastboot.c
+@@ -101,6 +101,7 @@ static int do_fastboot_usb(int argc, char *const argv[],
+ 	}
+ 
+ 	while (1) {
++		watchdog_reset();
+ 		if (g_dnl_detach())
+ 			break;
+ 		if (ctrlc())
 diff --git a/drivers/phy/phy-mtk-tphy.c b/drivers/phy/phy-mtk-tphy.c
 index 0a45dc58..625fb9b2 100644
 --- a/drivers/phy/phy-mtk-tphy.c
