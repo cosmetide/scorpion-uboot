@@ -1,3 +1,15 @@
+diff --git a/arch/arm/dts/Makefile b/arch/arm/dts/Makefile
+index 2b65cd91..c7b8fd1b 100644
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -1112,6 +1112,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += \
+ 	mt7988-rfb.dtb \
+ 	mt7988-sd-rfb.dtb \
+ 	mt8183-pumpkin.dtb \
++	x670.dtb \
+ 	mt8371-genio-520-evk.dtb \
+ 	mt8371-genio-520-evk-ufs.dtb \
+ 	mt8391-genio-720-evk.dtb \
 diff --git a/arch/arm/mach-mediatek/Kconfig b/arch/arm/mach-mediatek/Kconfig
 index 799c630f..25e4efdc 100644
 --- a/arch/arm/mach-mediatek/Kconfig
@@ -354,10 +366,10 @@ index 00000000..1a4b8fe0
 +}
 diff --git a/configs/x670_defconfig b/configs/x670_defconfig
 new file mode 100644
-index 00000000..bb6b07f1
+index 00000000..f078a279
 --- /dev/null
 +++ b/configs/x670_defconfig
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +CONFIG_ARM=y
 +CONFIG_COUNTER_FREQUENCY=19200000
 +CONFIG_POSITION_INDEPENDENT=y
@@ -371,6 +383,7 @@ index 00000000..bb6b07f1
 +CONFIG_OF_CONTROL=y
 +CONFIG_OF_BOARD=y
 +CONFIG_SAVE_PREV_BL_FDT_ADDR=y
++CONFIG_DEFAULT_DEVICE_TREE="x670"
 +CONFIG_TARGET_X670=y
 +CONFIG_SYS_LOAD_ADDR=0x50000000
 +CONFIG_BOARD_LATE_INIT=y
