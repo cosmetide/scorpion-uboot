@@ -1,0 +1,172 @@
+diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
+--- a/drivers/usb/musb-new/mt85xx.c
++++ b/drivers/usb/musb-new/mt85xx.c
+@@ -23,6 +23,13 @@
+ #include "musb_core.h"
+ #include "musb_uboot.h"
+ 
++#ifdef CONFIG_TARGET_X670
++extern void x670_usb_status(const char *status);
++#define X670_USB_TRACE(status) x670_usb_status(status)
++#else
++#define X670_USB_TRACE(status) ((void)0)
++#endif
++
+ #define DBG_I(fmt, ...) \
+ 	pr_info(fmt, ##__VA_ARGS__)
+ 
+@@ -263,6 +270,7 @@
+ 	int ret;
+ 
+ 	DBG_I("%s():\n", __func__);
++	X670_USB_TRACE("TRACE: MUSB INIT ENTER");
+ 
+ 	/* LK leaves MT6781's MUSB clocks enabled; this minimal tree has no
+ 	 * clock-controller driver to reacquire them.
+@@ -289,18 +297,26 @@
+ 	}
+ 
+ 	if (glue->cfg->use_generic_phy) {
++		X670_USB_TRACE("TRACE: PHY GET");
+ 		ret = generic_phy_get_by_index(glue->udev, 0, &glue->phy);
+ 		if (ret)
+ 			goto disable_clocks;
++		X670_USB_TRACE("TRACE: PHY GET DONE");
++		X670_USB_TRACE("TRACE: PHY INIT");
+ 		ret = generic_phy_init(&glue->phy);
+ 		if (ret)
+ 			goto disable_clocks;
++		X670_USB_TRACE("TRACE: PHY INIT DONE");
++		X670_USB_TRACE("TRACE: PHY MODE");
+ 		ret = generic_phy_set_mode(&glue->phy, PHY_MODE_USB_DEVICE, 0);
+ 		if (ret)
+ 			goto exit_phy;
++		X670_USB_TRACE("TRACE: PHY MODE DONE");
++		X670_USB_TRACE("TRACE: PHY POWER");
+ 		ret = generic_phy_power_on(&glue->phy);
+ 		if (ret)
+ 			goto exit_phy;
++		X670_USB_TRACE("TRACE: PHY POWER DONE");
+ 	}
+ 
+ 	if (glue->cfg->skip_clock_setup) {
+@@ -311,6 +327,7 @@
+ 	}
+ 
+ 	musb->isr = mtk_musb_interrupt;
++	X670_USB_TRACE("TRACE: MUSB INIT DONE");
+ 
+ 	return 0;
+ 
+@@ -388,6 +405,7 @@
+ 	int ret = 0;
+ 
+ 	DBG_I("%s():\n", __func__);
++	X670_USB_TRACE("TRACE: MUSB PROBE ENTER");
+ 
+ #ifdef CONFIG_USB_MUSB_HOST
+ 	struct usb_bus_priv *priv = dev_get_uclass_priv(dev);
+@@ -395,6 +413,7 @@
+ 
+ 	if (!base)
+ 		return -EINVAL;
++	X670_USB_TRACE("TRACE: MUSB REG BASE OK");
+ 
+ 	glue->cfg = (struct mtk_musb_config *)dev_get_driver_data(dev);
+ 	if (!glue->cfg)
+@@ -419,6 +438,7 @@
+ 		}
+ 	}
+ 
++	X670_USB_TRACE("TRACE: MUSB PROBE CONFIG OK");
+ 	memset(&pdata, 0, sizeof(pdata));
+ 	pdata.power = (u8)400;
+ 	pdata.platform_ops = &mtk_musb_ops;
+@@ -437,17 +457,22 @@
+ 		printf("MTK MUSB OTG (Host)\n");
+ #else
+ 	pdata.mode = MUSB_PERIPHERAL;
++	X670_USB_TRACE("TRACE: MUSB REGISTER");
+ 	host->host = musb_register(&pdata, &glue->dev, base);
+ 	if (!host->host)
+ 		return -EIO;
++	X670_USB_TRACE("TRACE: MUSB REGISTERED");
+ 
+ 	printf("MTK MUSB OTG (Peripheral)\n");
+ #endif
+ 
+-	if (!glue->cfg->use_generic_phy)
++	if (!glue->cfg->use_generic_phy) {
++		X670_USB_TRACE("TRACE: RAW PHY POWERON");
+ 		mt_usb_phy_poweron();
++	}
+ 	else
+ 		printf("MT6781 MUSB Fastboot gadget initialized\n");
++	X670_USB_TRACE("TRACE: MUSB PROBE DONE");
+ 
+ 	return ret;
+ }
+diff --git a/drivers/phy/phy-mtk-tphy.c b/drivers/phy/phy-mtk-tphy.c
+--- a/drivers/phy/phy-mtk-tphy.c
++++ b/drivers/phy/phy-mtk-tphy.c
+@@ -20,6 +20,13 @@
+ #include <linux/delay.h>
+ 
+ #include <dt-bindings/phy/phy.h>
++
++#ifdef CONFIG_TARGET_X670
++extern void x670_usb_status(const char *status);
++#define X670_USB_TRACE(status) x670_usb_status(status)
++#else
++#define X670_USB_TRACE(status) ((void)0)
++#endif
+ 
+ /* version V1 sub-banks offset base address */
+ /* banks shared by multiple phys */
+@@ -697,6 +704,7 @@
+ 	struct mtk_phy_instance *instance = tphy->phys[phy->id];
+ 	int ret;
+ 
++	X670_USB_TRACE("TRACE: TPHY INIT ENTER");
+ 	ret = clk_enable(&instance->ref_clk);
+ 	if (ret < 0) {
+ 		dev_err(tphy->dev, "failed to enable ref_clk\n");
+@@ -729,6 +737,7 @@
+ 		return -EINVAL;
+ 	}
+ 
++	X670_USB_TRACE("TRACE: TPHY INIT DONE");
+ 	return 0;
+ }
+ 
+@@ -872,6 +881,7 @@
+ 	ofnode subnode;
+ 	int index = 0;
+ 
++	X670_USB_TRACE("TRACE: TPHY PROBE ENTER");
+ 	tphy->nphys = dev_get_child_count(dev);
+ 
+ 	tphy->phys = devm_kcalloc(dev, tphy->nphys, sizeof(*tphy->phys),
+@@ -887,7 +897,9 @@
+ 	if (tphy->pdata->version == MTK_TPHY_V1)
+ 		tphy->sif_base = dev_read_addr_ptr(dev);
+ 
++	X670_USB_TRACE("TRACE: TPHY CHILDREN ALLOCATED");
+ 	dev_for_each_subnode(subnode, dev) {
++		X670_USB_TRACE("TRACE: TPHY CHILD PROBE");
+ 		struct mtk_phy_instance *instance;
+ 		fdt_addr_t addr;
+ 		int err;
+@@ -919,8 +931,10 @@
+ 		err = phy_type_syscon_get(dev, instance, subnode);
+ 		if (err)
+ 			return err;
+-	}
+-
++		X670_USB_TRACE("TRACE: TPHY CHILD DONE");
++	}
++
++	X670_USB_TRACE("TRACE: TPHY PROBE DONE");
+ 	return 0;
+ }
+ 
