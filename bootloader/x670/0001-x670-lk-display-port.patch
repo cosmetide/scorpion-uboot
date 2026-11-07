@@ -202,10 +202,10 @@ index 00000000..d8c07b65
 +};
 diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
 new file mode 100644
-index 00000000..5a2d02e9
+index 00000000..1a4b8fe0
 --- /dev/null
 +++ b/board/mediatek/x670/x670.c
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,146 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Infinix Note 12 G96 (X670, MT6781) first-stage display diagnostic.
@@ -215,11 +215,13 @@ index 00000000..5a2d02e9
 + */
 +#include <asm/cache.h>
 +#include <asm/io.h>
++#include <asm/system.h>
 +#include <init.h>
 +#include <linux/errno.h>
 +#include <linux/delay.h>
 +#include <linux/libfdt.h>
 +#include <linux/types.h>
++#include <serial.h>
 +
 +#include "font.h"
 +
@@ -236,6 +238,37 @@ index 00000000..5a2d02e9
 +#define BG                 0xff101c38U
 +#define FG                 0xffffffffU
 +#define ACCENT             0xff36d878U
++
++/* U-Boot requires a console provider even though this port has no UART yet. */
++static int x670_serial_start(void) { return 0; }
++static int x670_serial_getc(void) { return -1; }
++static int x670_serial_tstc(void) { return 0; }
++static void x670_serial_putc(const char c) { (void)c; }
++static void x670_serial_puts(const char *s) { (void)s; }
++
++static struct serial_device x670_serial = {
++	.name = "x670-null",
++	.start = x670_serial_start,
++	.getc = x670_serial_getc,
++	.tstc = x670_serial_tstc,
++	.putc = x670_serial_putc,
++	.puts = x670_serial_puts,
++};
++
++struct serial_device *default_serial_console(void)
++{
++	return &x670_serial;
++}
++
++int board_init(void)
++{
++	return 0;
++}
++
++void reset_cpu(void)
++{
++	psci_system_reset();
++}
 +
 +int board_fdt_blob_setup(void **fdtp)
 +{
