@@ -31,7 +31,7 @@ index 0000000..1111111 100644
  	ret = clk_get_by_name(dev, "source", &host->src_clk);
 +#ifdef CONFIG_TARGET_X670
 +	if (ret < 0) {
-+		/* board_late_init already selected the 26 MHz source and enabled gates */
++		/* board_late_init already selected 26 MHz and enabled the host gates */
 +		memset(&host->src_clk, 0, sizeof(host->src_clk));
 +	} else
 +#endif
@@ -61,8 +61,8 @@ index 0000000..1111111 100644
  CONFIG_SYS_PROMPT="x670> "
  CONFIG_BOOTDELAY=0
  CONFIG_USE_BOOTCOMMAND=y
--CONFIG_BOOTCOMMAND="fastboot usb 0; hakios boot"
-+CONFIG_BOOTCOMMAND="mmc dev 0; mmc rescan; fatload mmc 0:1 ${loadaddr} scorpion-boot.img && bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}; fastboot usb 0; hakios boot"
+-CONFIG_BOOTCOMMAND="fastboot usb 0"
++CONFIG_BOOTCOMMAND="mmc dev 0; mmc rescan; fatload mmc 0:1 ${loadaddr} scorpion-boot.img && bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}"
  CONFIG_BLK=y
 +CONFIG_MMC=y
 +CONFIG_MMC_MTK=y
@@ -73,10 +73,10 @@ index 0000000..1111111 100644
  CONFIG_EFI_LOADER=y
  CONFIG_EFI_BINARY_EXEC=y
  CONFIG_CMD_BOOTEFI=y
-@@ -57,5 +63,4 @@
+@@ -58,5 +64,4 @@
  # CONFIG_CMD_NET is not set
  # CONFIG_CMD_USB is not set
- # CONFIG_USB is not set
+ CONFIG_USB=y
 -# CONFIG_MMC is not set
  # CONFIG_DM_SERIAL is not set
 diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
@@ -107,8 +107,8 @@ index 0000000..1111111 100644
  		compatible = "mediatek,mt6781-wdt", "mediatek,mt6589-wdt";
 diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
 index 0000000..1111111 100644
-@@ -158,6 +158,103 @@
- 	return &x670_serial;
+@@ -302,8 +302,95 @@
+ 	dsb();
  }
  
 +#define X670_PMIC_BASE       0x1000d000UL
@@ -123,10 +123,8 @@ index 0000000..1111111 100644
 +static int x670_pwrap_wait(u32 fsm)
 +{
 +	unsigned int i;
-+
 +	for (i = 0; i < 10000; i++) {
 +		u32 rdata = readl(X670_PMIC_BASE + X670_PMIC_RDATA);
-+
 +		if (((rdata >> 16) & 7) == fsm)
 +			return 0;
 +		udelay(1);
@@ -137,7 +135,6 @@ index 0000000..1111111 100644
 +static int x670_pwrap_read(u16 addr, u16 *value)
 +{
 +	u32 rdata;
-+
 +	if (!(readl(X670_PMIC_BASE + X670_PMIC_RDATA) & BIT(22)))
 +		return -ENODEV;
 +	if (((readl(X670_PMIC_BASE + X670_PMIC_RDATA) >> 16) & 7) == 6)
@@ -157,14 +154,12 @@ index 0000000..1111111 100644
 +{
 +	u16 old;
 +	int ret = x670_pwrap_read(addr, &old);
-+
 +	if (ret)
 +		return ret;
 +	if (x670_pwrap_wait(0))
 +		return -ETIMEDOUT;
 +	writel(BIT(31) | ((u32)(addr >> 1) << 16) |
-+	       ((old & ~mask) | (value & mask)),
-+	       X670_PMIC_BASE + X670_PMIC_CMD);
++	       ((old & ~mask) | (value & mask)), X670_PMIC_BASE + X670_PMIC_CMD);
 +	return x670_pwrap_wait(0);
 +}
 +
@@ -173,8 +168,6 @@ index 0000000..1111111 100644
 +	unsigned int pin;
 +	u32 value;
 +	int ret;
-+
-+	/* X670 VMC and VMCH: 3.0 V before enabling their outputs. */
 +	ret = x670_pwrap_update(0x1e4c, 0x0fff, 0x0b00);
 +	if (!ret) ret = x670_pwrap_update(0x1e48, 0x0700, 0x0300);
 +	if (!ret) ret = x670_pwrap_update(0x1cc4, 0x0001, 0x0001);
@@ -185,8 +178,6 @@ index 0000000..1111111 100644
 +		return ret;
 +	}
 +	mdelay(2);
-+
-+	/* MSDC1 is GPIO85..90, function 1. Preserve unrelated mux fields. */
 +	value = readl(X670_GPIO_BASE + 0x3a0);
 +	writel((value & ~0xfff00000U) | 0x11100000U, X670_GPIO_BASE + 0x3a0);
 +	value = readl(X670_GPIO_BASE + 0x3b0);
@@ -194,11 +185,9 @@ index 0000000..1111111 100644
 +	for (pin = 0; pin < 6; pin++) {
 +		ulong ies = X670_IOCFG_BL + 0x10 + pin * 0x10;
 +		ulong smt = X670_IOCFG_BL + 0x80 + pin * 0x10;
-+
 +		writel(readl(ies) | 1, ies);
 +		writel(readl(smt) | 1, smt);
 +	}
-+	/* Select the 26 MHz parent and ungate MSDC1 HCLK/source. */
 +	writel(7U << 16, X670_TOPCKGEN + 0x78);
 +	writel(0, X670_TOPCKGEN + 0x74);
 +	writel(1U << 14, X670_TOPCKGEN + 0x04);
@@ -208,15 +197,23 @@ index 0000000..1111111 100644
 +	return 0;
 +}
 +
- int board_init(void)
+ int board_late_init(void)
  {
- 	return 0;
-@@ -280,5 +377,6 @@
- 		x670_early_count--;
- 	}
- 	x670_flush_logs();
+ 	x670_fbcon_init();
 -	return 0;
 -}
 +	x670_sd_prepare();
 +	return 0;
 +}
+diff --git a/common/main.c b/common/main.c
+index 0000000..1111111 100644
+@@ -55,6 +55,9 @@
+ 	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
+ 
+ #ifdef CONFIG_TARGET_X670
++	x670_usb_status("SD: TRY BOOT IMAGE");
++	cli_simple_run_command("run bootcmd", 0);
++	x670_usb_status("SD: BOOT RETURNED, START USB FASTBOOT");
+ 	x670_usb_status("USB: FASTBOOT ENTRY");
+ 	cli_simple_run_command("fastboot usb 0", 0);
+ 	x670_usb_status("USB: FASTBOOT EXITED");
