@@ -10,6 +10,37 @@ index 2b65cd91..c7b8fd1b 100644
  	mt8371-genio-520-evk.dtb \
  	mt8371-genio-520-evk-ufs.dtb \
  	mt8391-genio-720-evk.dtb \
+diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
+new file mode 100644
+index 00000000..87a076a1
+--- /dev/null
++++ b/arch/arm/dts/x670.dts
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: GPL-2.0 OR MIT
++/dts-v1/;
++
++/ {
++	model = "Infinix Note 12 G96 (X670)";
++	compatible = "infinix,x670", "mediatek,mt6781";
++	#address-cells = <2>;
++	#size-cells = <2>;
++
++	memory@40000000 {
++		device_type = "memory";
++		reg = <0x0 0x40000000 0x2 0x0>;
++	};
++
++	reserved-memory {
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++
++		framebuffer@76c10000 {
++			reg = <0x0 0x76c10000 0x0 0x1df0000>;
++			no-map;
++		};
++	};
++};
 diff --git a/arch/arm/mach-mediatek/Kconfig b/arch/arm/mach-mediatek/Kconfig
 index 799c630f..25e4efdc 100644
 --- a/arch/arm/mach-mediatek/Kconfig
