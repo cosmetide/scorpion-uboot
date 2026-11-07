@@ -250,10 +250,10 @@ index 00000000..d8c07b65
 +};
 diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
 new file mode 100644
-index 00000000..7dea4faf
+index 00000000..9c0bccf5
 --- /dev/null
 +++ b/board/mediatek/x670/x670.c
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,228 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Infinix Note 12 G96 (X670, MT6781) first-stage display diagnostic.
@@ -269,7 +269,7 @@ index 00000000..7dea4faf
 +#include <linux/delay.h>
 +#include <linux/libfdt.h>
 +#include <linux/types.h>
-+#include <wdt.h>
++#include <g_dnl.h>
 +#include <serial.h>
 +
 +#include "font.h"
@@ -384,6 +384,12 @@ index 00000000..7dea4faf
 +int board_init(void)
 +{
 +	return 0;
++}
++
++/* MT6781's board-level VBUS sense is not exposed to U-Boot. */
++int g_dnl_board_usb_cable_connected(void)
++{
++	return 1;
 +}
 +
 +void reset_cpu(void)
