@@ -40,6 +40,8 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0006-remove-invalid-watchdog-call.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0007-x670-trace-boot-flow.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0008-x670-run-fastboot-before-cli.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0009-x670-add-musb-udc-node.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0010-x670-init-musb-probe-status.patch"
 
       - name: Configure and build
         run: |

@@ -1,0 +1,161 @@
+﻿diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
+--- a/drivers/usb/musb-new/mt85xx.c
++++ b/drivers/usb/musb-new/mt85xx.c
+@@ -37,6 +37,7 @@
+ struct mtk_musb_config {
+ 	struct musb_hdrc_config *config;
+ 	bool use_generic_phy;
++	bool skip_clock_setup;
+ };
+ 
+ struct mtk_musb_glue {
+@@ -263,24 +264,28 @@
+ 
+ 	DBG_I("%s():\n", __func__);
+ 
+-	/* The MUSB controller clocks are required in both PHY modes. */
+-	ret = clk_enable(&glue->usbpllclk);
+-	if (ret) {
+-		dev_err(musb->controller, "failed to enable usbpll clock\n");
+-		return ret;
+-	}
+-	ret = clk_enable(&glue->usbmcuclk);
+-	if (ret) {
+-		dev_err(musb->controller, "failed to enable usbmcu clock\n");
+-		clk_disable(&glue->usbpllclk);
+-		return ret;
+-	}
+-	ret = clk_enable(&glue->usbclk);
+-	if (ret) {
+-		dev_err(musb->controller, "failed to enable usb clock\n");
+-		clk_disable(&glue->usbmcuclk);
+-		clk_disable(&glue->usbpllclk);
+-		return ret;
++	/* LK leaves MT6781's MUSB clocks enabled; this minimal tree has no
++	 * clock-controller driver to reacquire them.
++	 */
++	if (!glue->cfg->skip_clock_setup) {
++		ret = clk_enable(&glue->usbpllclk);
++		if (ret) {
++			dev_err(musb->controller, "failed to enable usbpll clock\n");
++			return ret;
++		}
++		ret = clk_enable(&glue->usbmcuclk);
++		if (ret) {
++			dev_err(musb->controller, "failed to enable usbmcu clock\n");
++			clk_disable(&glue->usbpllclk);
++			return ret;
++		}
++		ret = clk_enable(&glue->usbclk);
++		if (ret) {
++			dev_err(musb->controller, "failed to enable usb clock\n");
++			clk_disable(&glue->usbmcuclk);
++			clk_disable(&glue->usbpllclk);
++			return ret;
++		}
+ 	}
+ 
+ 	if (glue->cfg->use_generic_phy) {
+@@ -296,6 +301,9 @@
+ 		ret = generic_phy_power_on(&glue->phy);
+ 		if (ret)
+ 			goto exit_phy;
++	}
++
++	if (glue->cfg->skip_clock_setup) {
+ 		/* MT6781 routes MUSB interrupt sources through this L1 mask. */
+ 		musb_writel(musb->mregs, MTK_USB_L1INTM, MTK_USB_INT_MASK);
+ 		musb_writew(musb->mregs, 0x82, 0xffff);
+@@ -309,9 +317,11 @@
+ exit_phy:
+ 	generic_phy_exit(&glue->phy);
+ disable_clocks:
+-	clk_disable(&glue->usbclk);
+-	clk_disable(&glue->usbmcuclk);
+-	clk_disable(&glue->usbpllclk);
++	if (!glue->cfg->skip_clock_setup) {
++		clk_disable(&glue->usbclk);
++		clk_disable(&glue->usbmcuclk);
++		clk_disable(&glue->usbpllclk);
++	}
+ 	return ret;
+ }
+ 
+@@ -323,9 +333,11 @@
+ 		generic_phy_power_off(&glue->phy);
+ 		generic_phy_exit(&glue->phy);
+ 	}
+-	clk_disable(&glue->usbclk);
+-	clk_disable(&glue->usbmcuclk);
+-	clk_disable(&glue->usbpllclk);
++	if (!glue->cfg->skip_clock_setup) {
++		clk_disable(&glue->usbclk);
++		clk_disable(&glue->usbmcuclk);
++		clk_disable(&glue->usbpllclk);
++	}
+ 
+ 	return 0;
+ }
+@@ -389,20 +401,22 @@
+ 		return -EINVAL;
+ 
+ 	glue->udev = dev;
+-	ret = clk_get_by_name(dev, "usbpll", &glue->usbpllclk);
+-	if (ret) {
+-		dev_err(dev, "failed to get usbpll clock\n");
+-		return ret;
+-	}
+-	ret = clk_get_by_name(dev, "usbmcu", &glue->usbmcuclk);
+-	if (ret) {
+-		dev_err(dev, "failed to get usbmcu clock\n");
+-		return ret;
+-	}
+-	ret = clk_get_by_name(dev, "usb", &glue->usbclk);
+-	if (ret) {
+-		dev_err(dev, "failed to get usb clock\n");
+-		return ret;
++	if (!glue->cfg->skip_clock_setup) {
++		ret = clk_get_by_name(dev, "usbpll", &glue->usbpllclk);
++		if (ret) {
++			dev_err(dev, "failed to get usbpll clock\n");
++			return ret;
++		}
++		ret = clk_get_by_name(dev, "usbmcu", &glue->usbmcuclk);
++		if (ret) {
++			dev_err(dev, "failed to get usbmcu clock\n");
++			return ret;
++		}
++		ret = clk_get_by_name(dev, "usb", &glue->usbclk);
++		if (ret) {
++			dev_err(dev, "failed to get usb clock\n");
++			return ret;
++		}
+ 	}
+ 
+ 	memset(&pdata, 0, sizeof(pdata));
+@@ -456,7 +470,7 @@
+ 
+ static const struct mtk_musb_config mt6781_cfg = {
+ 	.config = &musb_config,
+-	.use_generic_phy = true,
++	.skip_clock_setup = true,
+ };
+ 
+ static const struct udevice_id mtk_musb_ids[] = {
+diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
+--- a/arch/arm/dts/x670.dts
++++ b/arch/arm/dts/x670.dts
+@@ -10,6 +10,13 @@
+ 	wdt: watchdog@10007000 {
+ 		compatible = "mediatek,mt6781-wdt", "mediatek,mt6589-wdt";
+ 		reg = <0x0 0x10007000 0x0 0x1000>;
++	};
++
++	usb: usb@11200000 {
++		compatible = "mediatek,mt6781-usb20";
++		reg = <0x0 0x11200000 0x0 0x10000>;
++		dr_mode = "peripheral";
++		status = "okay";
+ 	};
+ 
+ 	memory@40000000 {

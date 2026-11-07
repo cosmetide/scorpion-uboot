@@ -1,0 +1,12 @@
+diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
+--- a/drivers/usb/musb-new/mt85xx.c
++++ b/drivers/usb/musb-new/mt85xx.c
+@@ -385,7 +385,7 @@
+ 	struct musb_host_data *host = &glue->mdata;
+ 	struct musb_hdrc_platform_data pdata;
+ 	void *base = dev_read_addr_ptr(dev);
+-	int ret;
++	int ret = 0;
+ 
+ 	DBG_I("%s():\n", __func__);
+ 
