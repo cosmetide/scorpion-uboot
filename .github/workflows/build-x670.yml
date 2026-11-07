@@ -36,7 +36,7 @@ jobs:
       - name: Configure and build
         run: |
           make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- x670_defconfig
-          make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" u-boot
+          make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" u-boot.bin
           aarch64-linux-gnu-readelf -h u-boot/u-boot | grep -E 'Machine:.*AArch64'
           mkdir -p out
           cp u-boot/u-boot out/
