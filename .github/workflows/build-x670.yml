@@ -44,6 +44,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0010-x670-init-musb-probe-status.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0011-x670-use-stock-tphy.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0012-x670-usb-probe-trace.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0013-x670-register-musb-dm-gadget.patch"
 
       - name: Configure and build
         run: |
