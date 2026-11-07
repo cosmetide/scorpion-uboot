@@ -4,10 +4,12 @@ Experimental mainline U-Boot port for Infinix Note 12 G96 (X670, MT6781).
 
 The first milestone uses LK's Android boot flow to start U-Boot, reuses LK's
 initialized DRAM and command-mode display pipeline, and draws a labeled screen.
-That handoff and display test succeeded on the phone. The next build attempts
-USB device mode through the MT6781 MUSB controller and exposes U-Boot Fastboot
-for RAM downloads. USB enumeration and image transfer still need on-device
-validation; UFS storage is not initialized by this port.
+That handoff and display test succeeded on the phone. The current build
+attempts USB device mode through the MT6781 MUSB controller, implements the
+MTK USB device-role PHY operation, and exposes U-Boot Fastboot for RAM
+downloads. It also includes HakiOS's in-memory loader command and EFI USB
+device protocol. USB enumeration, the Fastboot-to-loader handoff, and XNU
+startup still need on-device validation; UFS storage is not initialized.
 
 ## Build
 
@@ -35,7 +37,9 @@ This only creates an image file. It does not flash or reboot the phone.
 
 ## Next work
 
-After Fastboot enumerates reliably, extend the RAM download path for the XNU
-kernel and iOS root image and add the HakiOS handoff protocol. The current
-Android boot image's initrd window is only 64 MiB, so it cannot carry the
-system image itself.
+The HakiOS command accepts an HKUB container from Fastboot's high-RAM download
+buffer and starts its EFI loader. The multi-gigabyte iOS system image is a
+separate RAM transfer. The loader still needs an X670 platform profile for the
+MT6781 GIC, framebuffer and CPU map before it can prepare this phone's XNU
+handoff. Fastboot enumeration and USB controller reinitialization after the
+loader takes over also need on-device validation.

@@ -1,0 +1,1183 @@
+diff --git a/cmd/Kconfig b/cmd/Kconfig
+index c71c6824..07e33b22 100644
+--- a/cmd/Kconfig
++++ b/cmd/Kconfig
+@@ -482,6 +482,13 @@ config CMD_BOOTEFI
+ 	help
+ 	  Boot an EFI image from memory.
+ 
++config CMD_HAKIOS
++	bool "hakios: start the HakiOS loader from memory"
++	depends on CMD_BOOTEFI && LMB
++	help
++	  Load a HakiOS loader and XNUP payload from the ABL ramdisk or the
++	  Fastboot download buffer, then start the loader as an EFI application.
++
+ if CMD_BOOTEFI
+ config CMD_BOOTEFI_BINARY
+ 	bool "Allow booting an EFI binary directly"
+diff --git a/cmd/Makefile b/cmd/Makefile
+index bbbdfcc4..3b9ad787 100644
+--- a/cmd/Makefile
++++ b/cmd/Makefile
+@@ -35,6 +35,7 @@ obj-$(CONFIG_CMD_BLOCK_CACHE) += blkcache.o
+ obj-$(CONFIG_CMD_BMP) += bmp.o
+ obj-$(CONFIG_CMD_BOOTCOUNT) += bootcount.o
+ obj-$(CONFIG_CMD_BOOTEFI) += bootefi.o
++obj-$(CONFIG_CMD_HAKIOS) += hakios.o
+ obj-$(CONFIG_CMD_BOOTMENU) += bootmenu.o
+ obj-$(CONFIG_CMD_BOOTSTAGE) += bootstage.o
+ obj-$(CONFIG_CMD_BOOTZ) += bootz.o
+diff --git a/cmd/hakios.c b/cmd/hakios.c
+new file mode 100644
+index 00000000..8fccaa53
+--- /dev/null
++++ b/cmd/hakios.c
+@@ -0,0 +1,317 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * hakios: start the HakiOS loader from memory.
++ *
++ * What the loader needs is two things in RAM: the loader itself (an AArch64 UEFI application, loader.efi) and its
++ * payload (the "XNUP" container: the kernel, a small root image, the command line), at PAYLOAD_BASE, where the loader
++ * looks first (xnuloader/loader.c). Nothing is read from or written to the phone's storage on the way.
++ *
++ * They come in one "HKUB" container (tools/mkubootimg.py in the common repository), from either of two places:
++ *
++ *   - the ramdisk of the boot image ABL started U-Boot from (fastboot boot hakios-u-boot.img): ABL put it in RAM
++ *     and said where in the device tree it handed over (/chosen linux,initrd-start and -end);
++ *   - U-Boot's own fastboot buffer, from the host: fastboot stage x.hkub; fastboot oem run:hakios load fastboot
++ *   - anywhere else in RAM: hakios load ADDR [SIZE] (a container or a payload says its own size)
++ *
++ * A bare XNUP payload or a bare loader.efi is taken too, so that one of them can be changed without the other; a payload
++ * with an entry "loader.efi" (the one xl enter makes for Silicium's boot manager) brings its loader with it.
++ *
++ *   HKUB container, little-endian:
++ *     u32 magic "HKUB", u32 version (1), u32 count, u32 header size
++ *     count x { char name[16]; u32 offset; u32 size; u32 crc32; u32 reserved; }   offsets from the container's start
++ *   entries: "loader" (loader.efi), "payload" (XNUP)
++ */
++
++#include <command.h>
++#include <cpu_func.h>
++#include <env.h>
++#include <fdt_support.h>
++#include <fdtdec.h>
++#include <init.h>
++#include <lmb.h>
++#include <mapmem.h>
++#include <u-boot/crc.h>
++#include <asm/cache.h>
++#include <asm/system.h>
++#include <linux/errno.h>
++#include <linux/libfdt.h>
++#include <linux/sizes.h>
++#include <linux/string.h>
++
++#define PAYLOAD_BASE		0xF0000000UL
++#define PAYLOAD_MAX		(SZ_64M - SZ_1M)	/* the last MiB of the 64 is the kernel's panic log */
++#define XNUP_MAGIC		0x50554E58		/* "XNUP" */
++#define HKUB_MAGIC		0x42554B48		/* "HKUB" */
++#define HKUB_VERSION		1
++
++struct hkub_header {
++	u32 magic;
++	u32 version;
++	u32 count;
++	u32 header_size;
++};
++
++struct hkub_entry {
++	char name[16];
++	u32 offset;
++	u32 size;
++	u32 crc32;
++	u32 reserved;
++};
++
++static phys_addr_t loader_addr;
++static ulong loader_size, loader_room, payload_size;
++
++/* ABL's ramdisk, from the device tree ABL handed over (U-Boot keeps its address: get_prev_bl_fdt_addr()) */
++static int abl_ramdisk(ulong *start, ulong *size)
++{
++	const void *fdt = (const void *)get_prev_bl_fdt_addr();
++	u64 lo, hi;
++	int node;
++
++	if (!fdt || fdt_check_header(fdt)) {
++		printf("[oosexgang] hakios: no device tree from the bootloader before U-Boot\n");
++		return -ENOENT;
++	}
++	node = fdt_path_offset(fdt, "/chosen");
++	if (node < 0)
++		return -ENOENT;
++	lo = fdtdec_get_uint64(fdt, node, "linux,initrd-start", 0);
++	if (!lo)
++		lo = fdtdec_get_uint(fdt, node, "linux,initrd-start", 0);
++	hi = fdtdec_get_uint64(fdt, node, "linux,initrd-end", 0);
++	if (!hi)
++		hi = fdtdec_get_uint(fdt, node, "linux,initrd-end", 0);
++	if (!lo || hi <= lo) {
++		printf("[oosexgang] hakios: the boot image has no ramdisk\n");
++		return -ENOENT;
++	}
++	*start = lo;
++	*size = hi - lo;
++	return 0;
++}
++
++static int take_loader(const void *data, ulong size)
++{
++	if (size < 2 || memcmp(data, "MZ", 2)) {
++		printf("[oosexgang] hakios: not a UEFI application\n");
++		return -EINVAL;
++	}
++	if (size > loader_room) {
++		loader_room = ALIGN(size, SZ_64K);
++		if (lmb_alloc_mem(LMB_MEM_ALLOC_ANY, SZ_64K, &loader_addr, loader_room, LMB_NONE)) {
++			printf("[oosexgang] hakios: no memory for a loader of %lu bytes\n", size);
++			loader_addr = 0;
++			loader_room = loader_size = 0;
++			return -ENOMEM;
++		}
++	}
++	memcpy(map_sysmem(loader_addr, size), data, size);
++	loader_size = size;
++	env_set_hex("hakios_loader", loader_addr);
++	env_set_hex("hakios_loader_size", size);
++	printf("[oosexgang] hakios: loader of %lu bytes at %#llx\n", size, (unsigned long long)loader_addr);
++	return 0;
++}
++
++/*
++ * The loader inside the payload, as an entry "loader.efi": what Silicium's boot manager starts (xl enter puts it
++ * there). Entries: char name[16], u32 size, u32 reserved, the data padded to 16 bytes; an empty name ends them.
++ */
++static int take_loader_from_payload(const u8 *data, ulong size)
++{
++	ulong off = 8, end = 8 + ((const u32 *)data)[1];
++
++	while (off + 24 <= end && data[off]) {
++		u32 n = *(const u32 *)(data + off + 16);
++
++		if (n > end - off - 24)
++			break;
++		if (!strncmp((const char *)data + off, "loader.efi", 16))
++			return take_loader(data + off + 24, n);
++		off += 24 + ALIGN(n, 16);
++	}
++	return -ENOENT;
++}
++
++static int take_payload(const void *data, ulong size)
++{
++	const u32 *head = data;
++	phys_addr_t addr = PAYLOAD_BASE;
++
++	if (size < 8 || head[0] != XNUP_MAGIC || head[1] > size - 8) {
++		printf("[oosexgang] hakios: not an XNUP payload\n");
++		return -EINVAL;
++	}
++	size = head[1] + 8;
++	if (size > PAYLOAD_MAX) {
++		printf("[oosexgang] hakios: payload of %lu bytes is over %u\n", size, PAYLOAD_MAX);
++		return -E2BIG;
++	}
++	/*
++	 * The device tree keeps PAYLOAD_BASE reserved (hakios-payload@f0000000), so this succeeds only on a U-Boot
++	 * that does not: then nothing else took it either.
++	 */
++	lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &addr, SZ_64M, LMB_NONE);
++	memcpy(map_sysmem(PAYLOAD_BASE, size), data, size);
++	/* the loader runs with its own view of the caches (and the kernel with the MMU off at first) */
++	flush_dcache_range(PAYLOAD_BASE, PAYLOAD_BASE + ALIGN(size, ARCH_DMA_MINALIGN));
++	payload_size = size;
++	printf("[oosexgang] hakios: payload of %lu bytes at %#lx\n", size, PAYLOAD_BASE);
++	/* a payload that carries its loader needs no other; one that does not keeps the loader there was */
++	take_loader_from_payload(data, size);
++	return 0;
++}
++
++static int take_container(const u8 *data, ulong size)
++{
++	const struct hkub_header *h = (const void *)data;
++	const struct hkub_entry *e = (const void *)(data + sizeof(*h));
++	int ret = 0;
++
++	if (h->version != HKUB_VERSION || h->count > 16 ||
++	    h->header_size < sizeof(*h) + h->count * sizeof(*e) || h->header_size > size) {
++		printf("[oosexgang] hakios: HKUB container version %u that this U-Boot does not read\n", h->version);
++		return -EINVAL;
++	}
++	for (u32 i = 0; i < h->count && !ret; i++, e++) {
++		char name[sizeof(e->name) + 1];
++		const u8 *p = data + e->offset;
++
++		memcpy(name, e->name, sizeof(e->name));
++		name[sizeof(e->name)] = 0;
++		if (e->offset > size || e->size > size - e->offset) {
++			printf("[oosexgang] hakios: %s runs past the end of the container\n", name);
++			return -EINVAL;
++		}
++		/* ABL's ramdisk sits in memory U-Boot may have used since: a damaged entry is never started */
++		if (crc32(0, p, e->size) != e->crc32) {
++			printf("[oosexgang] hakios: %s is damaged (crc32 %08x, should be %08x)\n", name, crc32(0, p, e->size), e->crc32);
++			return -EIO;
++		}
++		if (!strcmp(name, "loader"))
++			ret = take_loader(p, e->size);
++		else if (!strcmp(name, "payload"))
++			ret = take_payload(p, e->size);
++		else
++			printf("[oosexgang] hakios: %s skipped\n", name);
++	}
++	return ret;
++}
++
++/* the size an HKUB container or an XNUP payload says it has; 0 for anything else */
++static ulong known_size(const void *data)
++{
++	const struct hkub_header *h = data;
++	const struct hkub_entry *e = (const void *)(h + 1);
++	const u32 *head = data;
++	ulong end = h->header_size;
++
++	if (head[0] == XNUP_MAGIC)
++		return head[1] + 8UL;
++	if (h->magic != HKUB_MAGIC || h->count > 16)
++		return 0;
++	for (u32 i = 0; i < h->count; i++)
++		end = max(end, (ulong)e[i].offset + e[i].size);
++	return end;
++}
++
++static int do_hakios_load(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	ulong addr, size;
++	const void *data;
++	u32 magic;
++
++	if (argc >= 3) {
++		addr = hextoul(argv[1], NULL);
++		size = hextoul(argv[2], NULL);
++	} else if (argc == 2 && !strcmp(argv[1], "fastboot")) {
++		/* what the host sent last: fastboot stage FILE */
++		addr = env_get_hex("fastboot_addr_r", CONFIG_FASTBOOT_BUF_ADDR);
++		size = env_get_hex("filesize", 0);
++		if (!addr || !size) {
++			printf("[oosexgang] hakios: nothing received over fastboot\n");
++			return CMD_RET_FAILURE;
++		}
++	} else if (argc == 2) {
++		/* a container or a payload says how big it is */
++		addr = hextoul(argv[1], NULL);
++		size = known_size(map_sysmem(addr, 0));
++		if (!size) {
++			printf("[oosexgang] hakios: no HKUB container or XNUP payload at %#lx to take the size from\n", addr);
++			return CMD_RET_USAGE;
++		}
++	} else if (abl_ramdisk(&addr, &size)) {
++		return CMD_RET_FAILURE;
++	}
++	if (size < 4)
++		return CMD_RET_FAILURE;
++	data = map_sysmem(addr, size);
++	magic = *(const u32 *)data;
++	if (magic == HKUB_MAGIC)
++		return take_container(data, size) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
++	if (magic == XNUP_MAGIC)
++		return take_payload(data, size) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
++	if (!memcmp(data, "MZ", 2))
++		return take_loader(data, size) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
++	printf("[oosexgang] hakios: nothing known at %#lx (%08x): an HKUB container, an XNUP payload or loader.efi\n", addr, magic);
++	return CMD_RET_FAILURE;
++}
++
++static int do_hakios_boot(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	char cmd[64];
++
++	if (!loader_size) {
++		printf("[oosexgang] hakios: no loader in memory (hakios load first)\n");
++		return CMD_RET_FAILURE;
++	}
++	if (*(const u32 *)map_sysmem(PAYLOAD_BASE, 4) != XNUP_MAGIC)
++		printf("[oosexgang] hakios: no payload at %#lx: the loader looks for one on its volume\n", PAYLOAD_BASE);
++	snprintf(cmd, sizeof(cmd), "bootefi %llx:%lx", (unsigned long long)loader_addr, loader_size);
++	return run_command(cmd, 0) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
++}
++
++static int do_hakios_info(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	const u32 *head = map_sysmem(PAYLOAD_BASE, 8);
++	ulong start, size;
++
++	if (loader_size)
++		printf("loader:  %lu bytes at %#llx\n", loader_size, (unsigned long long)loader_addr);
++	else
++		printf("loader:  none\n");
++	if (head[0] == XNUP_MAGIC)
++		printf("payload: %u bytes at %#lx%s\n", head[1] + 8, PAYLOAD_BASE, payload_size ? "" : " (not put there by U-Boot)");
++	else
++		printf("payload: none at %#lx\n", PAYLOAD_BASE);
++	if (!abl_ramdisk(&start, &size))
++		printf("ramdisk: %lu bytes at %#lx (from ABL)\n", size, start);
++	return CMD_RET_SUCCESS;
++}
++
++static struct cmd_tbl cmd_hakios_sub[] = {
++	U_BOOT_CMD_MKENT(load, 3, 0, do_hakios_load, "", ""),
++	U_BOOT_CMD_MKENT(boot, 1, 0, do_hakios_boot, "", ""),
++	U_BOOT_CMD_MKENT(info, 1, 0, do_hakios_info, "", ""),
++};
++
++static int do_hakios(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
++{
++	struct cmd_tbl *c;
++
++	if (argc < 2)
++		return CMD_RET_USAGE;
++	c = find_cmd_tbl(argv[1], cmd_hakios_sub, ARRAY_SIZE(cmd_hakios_sub));
++	if (!c)
++		return CMD_RET_USAGE;
++	return c->cmd(cmdtp, flag, argc - 1, argv + 1);
++}
++
++U_BOOT_CMD(hakios, 4, 0, do_hakios,
++	"start the HakiOS loader from memory",
++	"load [fastboot | addr [size]] - take an HKUB container, an XNUP payload or loader.efi\n"
++	"    (default: ABL's ramdisk; fastboot: what fastboot stage sent last)\n"
++	"hakios boot - start the loader (bootefi), with the payload at 0xf0000000\n"
++	"hakios info - what is in memory"
++);
+diff --git a/configs/x670_defconfig b/configs/x670_defconfig
+index ccb5d115..10b044a4 100644
+--- a/configs/x670_defconfig
++++ b/configs/x670_defconfig
+@@ -18,7 +18,14 @@ CONFIG_BOARD_LATE_INIT=y
+ CONFIG_SYS_PROMPT="x670> "
+ CONFIG_BOOTDELAY=0
+ CONFIG_USE_BOOTCOMMAND=y
+-CONFIG_BOOTCOMMAND="fastboot usb 0"
++CONFIG_BOOTCOMMAND="fastboot usb 0; hakios boot"
++CONFIG_BLK=y
++CONFIG_EFI_LOADER=y
++CONFIG_EFI_BINARY_EXEC=y
++CONFIG_CMD_BOOTEFI=y
++CONFIG_CMD_BOOTEFI_BINARY=y
++CONFIG_CMD_HAKIOS=y
++CONFIG_EFI_QCOM_USB_DEVICE=y
+ CONFIG_CLK=y
+ CONFIG_WDT=y
+ CONFIG_WDT_MTK=y
+@@ -27,6 +34,8 @@ CONFIG_WATCHDOG_AUTOSTART=y
+ CONFIG_PHY=y
+ CONFIG_PHY_MTK_TPHY=y
+ CONFIG_USB_GADGET=y
++CONFIG_DM_USB=y
++CONFIG_DM_USB_GADGET=y
+ CONFIG_USB_GADGET_MANUFACTURER="Infinix X670"
+ CONFIG_USB_GADGET_VENDOR_NUM=0x0e8d
+ CONFIG_USB_GADGET_PRODUCT_NUM=0x6781
+@@ -34,9 +43,11 @@ CONFIG_USB_MUSB_GADGET=y
+ CONFIG_USB_MUSB_MT85XX=y
+ CONFIG_USB_MUSB_PIO_ONLY=y
+ CONFIG_USB_FUNCTION_FASTBOOT=y
+-CONFIG_FASTBOOT_BUF_ADDR=0x50000000
+-CONFIG_FASTBOOT_BUF_SIZE=0xe0000000
++CONFIG_FASTBOOT_BUF_ADDR=0x140000000
++CONFIG_FASTBOOT_BUF_SIZE=0xc0000000
+ CONFIG_FASTBOOT_USB_DEV=0
++CONFIG_FASTBOOT_OEM_RUN=y
++CONFIG_FASTBOOT_CMD_OEM_CONSOLE=y
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ # CONFIG_CMD_BOOTD is not set
+ # CONFIG_CMD_BOOTI is not set
+diff --git a/include/configs/x670.h b/include/configs/x670.h
+index f3acb594..52590cf1 100644
+--- a/include/configs/x670.h
++++ b/include/configs/x670.h
+@@ -4,4 +4,7 @@
+ 
+ /* No UART is wired out for bring-up; the LK splash framebuffer is our console. */
+ 
++#define CONFIG_EXTRA_ENV_SETTINGS \
++	"fastboot_addr_r=0x140000000\0"
++
+ #endif
+diff --git a/include/efi_loader.h b/include/efi_loader.h
+index 3a4d5026..0e78ad20 100644
+--- a/include/efi_loader.h
++++ b/include/efi_loader.h
+@@ -671,6 +671,8 @@ efi_status_t efi_console_register(void);
+ efi_status_t efi_disks_register(void);
+ /* Called by efi_init_obj_list() to install EFI_RNG_PROTOCOL */
+ efi_status_t efi_rng_register(void);
++/* Called by efi_init_obj_list() to install Qualcomm's EFI_USB_DEVICE_PROTOCOL */
++efi_status_t efi_qcom_usb_register(void);
+ /* Called by efi_init_obj_list() to install EFI_TCG2_PROTOCOL */
+ efi_status_t efi_tcg2_register(void);
+ /* Called by efi_init_obj_list() to install RISCV_EFI_BOOT_PROTOCOL */
+diff --git a/lib/efi_loader/Kconfig b/lib/efi_loader/Kconfig
+index 4cb13ae7..0f6fe65a 100644
+--- a/lib/efi_loader/Kconfig
++++ b/lib/efi_loader/Kconfig
+@@ -550,6 +550,13 @@ config EFI_GRUB_ARM32_WORKAROUND
+ 	  workaround currently is also needed on systems with caches that
+ 	  cannot be managed via CP15.
+ 
++config EFI_QCOM_USB_DEVICE
++	bool "Qualcomm EFI_USB_DEVICE_PROTOCOL"
++	depends on USB_GADGET && DM_USB_GADGET
++	help
++	  Expose U-Boot's USB gadget stack to EFI applications that use
++	  Qualcomm's USB device protocol, including the HakiOS loader.
++
+ config EFI_ESRT
+ 	bool "Enable the UEFI ESRT generation"
+ 	depends on EFI_CAPSULE_FIRMWARE_MANAGEMENT
+diff --git a/lib/efi_loader/Makefile b/lib/efi_loader/Makefile
+index d73ad439..4a39b8b5 100644
+--- a/lib/efi_loader/Makefile
++++ b/lib/efi_loader/Makefile
+@@ -72,6 +72,7 @@ obj-$(CONFIG_EFI_RISCV_BOOT_PROTOCOL) += efi_riscv.o
+ obj-$(CONFIG_EFI_LOAD_FILE2_INITRD) += efi_load_initrd.o
+ obj-$(CONFIG_EFI_SIGNATURE_SUPPORT) += efi_signature.o
+ obj-$(CONFIG_EFI_ECPT) += efi_conformance.o
++obj-$(CONFIG_EFI_QCOM_USB_DEVICE) += efi_qcom_usb.o
+ obj-$(CONFIG_EFI_DEBUG_SUPPORT) += efi_debug_support.o
+ 
+ EFI_VAR_SEED_FILE := $(subst $\",,$(CONFIG_EFI_VAR_SEED_FILE))
+diff --git a/lib/efi_loader/efi_qcom_usb.c b/lib/efi_loader/efi_qcom_usb.c
+new file mode 100644
+index 00000000..185b6472
+--- /dev/null
++++ b/lib/efi_loader/efi_qcom_usb.c
+@@ -0,0 +1,709 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Qualcomm's EFI_USB_DEVICE_PROTOCOL on U-Boot's USB gadget stack.
++ *
++ * Qualcomm's UEFI (and ABL's fastboot on top of it) drives the USB controller as a device through this protocol: the
++ * caller hands over its descriptors once (StartEx), queues one transfer per endpoint at a time (Send) and polls for what
++ * happened (HandleEvent). The HakiOS loader speaks fastboot to the host through it (xnuloader/loader.c, usb_start()),
++ * so with this protocol the loader runs under U-Boot exactly as it does under Qualcomm's UEFI or Project Silicium's.
++ *
++ * The interface is the one published in Qualcomm's open-source ABL, QcomModulePkg/Include/Protocol/EFIUsbDevice.h.
++ * What is implemented is what a caller of it needs: one configuration, bulk endpoints, high speed. The control endpoint
++ * is answered here from the caller's descriptors (as USB 2.0, without the caller's BOS: see qusb_setup()); the caller
++ * sees only its bulk transfers and the cable's state.
++ *
++ * U-Boot's gadget drivers run from polling (dm_usb_gadget_handle_interrupts()), as this protocol does: HandleEvent
++ * polls the controller once and returns the oldest event, if there is one.
++ */
++
++#define LOG_CATEGORY LOGC_EFI
++
++#include <dm.h>
++#include <efi_loader.h>
++#include <env.h>
++#include <log.h>
++#include <time.h>
++#include <vsprintf.h>
++#include <malloc.h>
++#include <asm/unaligned.h>
++#include <linux/sizes.h>
++#include <linux/usb/ch9.h>
++#include <linux/usb/gadget.h>
++
++#define EFI_QCOM_USB_DEVICE_PROTOCOL_GUID \
++	EFI_GUID(0xd9d9ce48, 0x44b8, 0x4f49, 0x8e, 0x3e, 0x2a, 0x3b, 0x92, 0x7d, 0xc6, 0xc1)
++
++/* what HandleEvent reports (EFIUsbDevice.h) */
++enum {
++	USB_DEVICE_EVENT_NO_EVENT,
++	USB_DEVICE_EVENT_DEVICE_STATE_CHANGE,
++	USB_DEVICE_EVENT_TRANSFER_NOTIFICATION,
++	USB_DEVICE_EVENT_OEM_EVENT,
++};
++
++enum {
++	USB_DEVICE_TRANSFER_STATUS_ACTIVE,
++	USB_DEVICE_TRANSFER_STATUS_COMPLETE_OK,
++	USB_DEVICE_TRANSFER_STATUS_CANCELLED,
++	USB_DEVICE_TRANSFER_STATUS_COMPLETE_ERROR,
++};
++
++enum {
++	USB_DEVICE_STATE_CONNECTED,
++	USB_DEVICE_STATE_DISCONNECTED,
++};
++
++union efi_qcom_usb_event_data {
++	u32 device_state;
++	struct {
++		u32 status;
++		u8 endpoint_index;	/* the endpoint's address, direction bit included */
++		u64 bytes_completed;
++		void *data_buffer;
++	} transfer;
++	u64 raw[8];
++};
++
++struct efi_qcom_usb_descriptor_set {
++	const void *device_descriptor;
++	const void **descriptors;		/* one configuration, with its interfaces and endpoints */
++	const void *ss_device_descriptor;
++	const void **ss_descriptors;
++	const void *device_qualifier;
++	const void *bos;
++	u8 string_count;
++	const void **strings;
++};
++
++struct efi_qcom_usb_device_protocol {
++	u64 revision;
++	efi_status_t (EFIAPI *start)(void *descriptors);
++	efi_status_t (EFIAPI *send)(u8 endpoint, u64 size, void *buffer);
++	efi_status_t (EFIAPI *handle_event)(u32 *msg, u64 *payload_size, union efi_qcom_usb_event_data *payload);
++	efi_status_t (EFIAPI *allocate_transfer_buffer)(u64 size, void **buffer);
++	efi_status_t (EFIAPI *free_transfer_buffer)(void *buffer);
++	efi_status_t (EFIAPI *stop)(void);
++	efi_status_t (EFIAPI *abort_xfer)(u8 endpoint);
++	efi_status_t (EFIAPI *set_endpoint_stall_state)(u8 endpoint, bool stall);
++	efi_status_t (EFIAPI *start_ex)(struct efi_qcom_usb_descriptor_set *set);
++};
++
++#define MAX_EPS		4		/* bulk endpoints of the one interface */
++#define MAX_EVENTS	32
++#define MAX_BUFFERS	8
++#define CONFIG_MAX	512		/* the configuration descriptor, endpoints rewritten for this controller */
++
++struct qusb_ep {
++	u8 address;			/* the caller's: what it sends to and is told about */
++	struct usb_ep *ep;
++	struct usb_endpoint_descriptor desc;
++	struct usb_request *req;
++	bool busy;
++	void *user;			/* the caller's buffer of the transfer in flight */
++	u64 want;			/* and how much it asked for */
++	void *bounce;			/* for a buffer that is not a transfer buffer of ours */
++	size_t bounce_size;
++};
++
++struct qusb_event {
++	u32 msg;
++	union efi_qcom_usb_event_data data;
++};
++
++static struct {
++	struct efi_qcom_usb_descriptor_set set;
++	struct udevice *udc;
++	struct usb_gadget *gadget;
++	struct usb_request *ep0_req;
++	u8 config[CONFIG_MAX];
++	u16 config_len;
++	struct qusb_ep eps[MAX_EPS];
++	int neps;
++	bool started, configured;
++	bool debug;			/* hakios_usb_debug=1: what happens on the bus, on the console */
++	struct qusb_event events[MAX_EVENTS];
++	unsigned int ev_head, ev_tail;
++	struct { void *buf; size_t size; } buffers[MAX_BUFFERS];
++} qusb;
++
++#define qdbg(fmt, ...) do { if (qusb.debug) printf("qusb: " fmt, ##__VA_ARGS__); } while (0)
++
++/*
++ * What the host does over fastboot, on the screen: every command but the getvar polls, each download and upload with
++ * its size, progress and speed, and every FAIL. Marked [oosexgang]; hakios_status=0 turns it off.
++ */
++#define STATUS "[oosexgang] "
++
++static struct {
++	bool on;
++	bool download;			/* the last command was download: its DATA starts a receive */
++	u64 total, got, next;		/* the data phase in progress (total 0: none) */
++	bool in;			/* ... to the host */
++	ulong start;
++} fbs;
++
++static void fbs_begin(u64 total, bool in)
++{
++	fbs.total = total;
++	fbs.got = 0;
++	fbs.next = total / 4;
++	fbs.in = in;
++	fbs.start = get_timer(0);
++	printf(STATUS "%s %llu KiB\n", in ? "sending" : "receiving", total >> 10);
++}
++
++static void fbs_data(u64 n)
++{
++	ulong ms;
++
++	fbs.got += n;
++	if (fbs.got < fbs.total) {
++		if (fbs.got >= fbs.next && fbs.total >= SZ_1M) {
++			printf(STATUS "  %llu%%\n", fbs.got * 100 / fbs.total);
++			fbs.next += fbs.total / 4;
++		}
++		return;
++	}
++	ms = max(get_timer(fbs.start), 1UL);
++	printf(STATUS "%s %llu KiB in %lu ms (%llu KiB/s)\n", fbs.in ? "sent" : "received", fbs.total >> 10, ms,
++	       (fbs.total >> 10) * 1000 / ms);
++	fbs.total = 0;
++}
++
++/* what the host sent: a command, or a part of a download */
++static void fbs_out(const u8 *data, u64 n)
++{
++	char cmd[64];
++	u64 len = min_t(u64, n, sizeof(cmd) - 1);
++
++	if (!fbs.on || !n)
++		return;
++	if (fbs.total && !fbs.in) {
++		fbs_data(n);
++		return;
++	}
++	for (u64 i = 0; i < len; i++)
++		cmd[i] = data[i] >= 0x20 && data[i] < 0x7f ? data[i] : '.';
++	cmd[len] = 0;
++	fbs.download = !strncmp(cmd, "download:", 9);
++	if (strncmp(cmd, "getvar:", 7))
++		printf(STATUS "host: %s\n", cmd);
++}
++
++/* what goes to the host, as it is sent: an upload's data, or an answer (DATA starts a data phase, FAIL is said) */
++static void fbs_in(const u8 *data, u64 n)
++{
++	if (!fbs.on || !n)
++		return;
++	if (fbs.total && fbs.in) {
++		fbs_data(n);
++		return;
++	}
++	if (n >= 12 && !memcmp(data, "DATA", 4)) {
++		char hex[9];
++
++		memcpy(hex, data + 4, 8);
++		hex[8] = 0;
++		fbs_begin(simple_strtoull(hex, NULL, 16), !fbs.download);
++		fbs.download = false;
++	} else if (n >= 4 && !memcmp(data, "FAIL", 4)) {
++		printf(STATUS "loader: %.*s\n", (int)min_t(u64, n, 60), data);
++	}
++}
++
++static void qusb_event(u32 msg, const union efi_qcom_usb_event_data *data)
++{
++	unsigned int next = (qusb.ev_tail + 1) % MAX_EVENTS;
++
++	if (next == qusb.ev_head) {
++		log_warning("qcom usb: event queue full, an event is lost\n");
++		return;
++	}
++	qdbg("event %u (%08x)\n", msg, (u32)data->raw[0]);
++	qusb.events[qusb.ev_tail].msg = msg;
++	qusb.events[qusb.ev_tail].data = *data;
++	qusb.ev_tail = next;
++}
++
++static void qusb_state(u32 state)
++{
++	union efi_qcom_usb_event_data data = { .device_state = state };
++
++	qusb_event(USB_DEVICE_EVENT_DEVICE_STATE_CHANGE, &data);
++}
++
++static struct qusb_ep *qusb_find(u8 address)
++{
++	for (int i = 0; i < qusb.neps; i++)
++		if (qusb.eps[i].address == address)
++			return &qusb.eps[i];
++	return NULL;
++}
++
++/* the transfer buffer of ours that @buf is, and how big it is; 0 if it is not one */
++static size_t qusb_buffer_size(const void *buf)
++{
++	for (int i = 0; i < MAX_BUFFERS; i++)
++		if (qusb.buffers[i].buf == buf)
++			return qusb.buffers[i].size;
++	return 0;
++}
++
++static void qusb_complete(struct usb_ep *ep, struct usb_request *req)
++{
++	struct qusb_ep *e = req->context;
++	union efi_qcom_usb_event_data data = {};
++	u64 got = req->actual;
++
++	e->busy = false;
++	qdbg("done %02x status %d actual %u of %u\n", e->address, req->status, req->actual, req->length);
++	if (!(e->address & USB_DIR_IN)) {
++		/* the controller is asked for whole packets; the caller gets no more than it asked for */
++		if (got > e->want)
++			got = e->want;
++		if (req->buf != e->user && !req->status)
++			memcpy(e->user, req->buf, got);
++		if (!req->status)
++			fbs_out(req->buf, got);
++	}
++	data.transfer.status = req->status == -ESHUTDOWN || req->status == -ECONNRESET ?
++			       USB_DEVICE_TRANSFER_STATUS_CANCELLED :
++			       req->status ? USB_DEVICE_TRANSFER_STATUS_COMPLETE_ERROR :
++			       USB_DEVICE_TRANSFER_STATUS_COMPLETE_OK;
++	data.transfer.endpoint_index = e->address;
++	data.transfer.bytes_completed = got;
++	data.transfer.data_buffer = e->user;
++	qusb_event(USB_DEVICE_EVENT_TRANSFER_NOTIFICATION, &data);
++}
++
++/* Copy the caller's configuration with the endpoints this controller gave it, and pick those endpoints. */
++static int qusb_take_config(void)
++{
++	const u8 *src = qusb.set.descriptors[0];
++	u16 total = get_unaligned_le16(src + 2);
++
++	if (src[1] != USB_DT_CONFIG || total > CONFIG_MAX) {
++		log_err("qcom usb: a configuration of %u bytes is not taken\n", total);
++		return -EINVAL;
++	}
++	memcpy(qusb.config, src, total);
++	qusb.config_len = total;
++	qusb.neps = 0;
++	usb_ep_autoconfig_reset(qusb.gadget);
++	for (u16 off = 0; off + 2 <= total && qusb.config[off]; off += qusb.config[off]) {
++		struct usb_endpoint_descriptor *d = (void *)&qusb.config[off];
++		struct qusb_ep *e;
++
++		if (d->bDescriptorType != USB_DT_ENDPOINT)
++			continue;
++		if (qusb.neps == MAX_EPS)
++			return -E2BIG;
++		e = &qusb.eps[qusb.neps];
++		memset(e, 0, sizeof(*e));
++		e->address = d->bEndpointAddress;
++		memcpy(&e->desc, d, USB_DT_ENDPOINT_SIZE);
++		e->desc.bLength = USB_DT_ENDPOINT_SIZE;
++		/*
++		 * Only the direction: autoconfig ORs the number of the endpoint it picks into the address, and the
++		 * caller's 0x01 with DWC3's ep2out made 0x03, an endpoint the controller does not have (seen on the phone).
++		 */
++		e->desc.bEndpointAddress &= USB_DIR_IN;
++		e->ep = usb_ep_autoconfig(qusb.gadget, &e->desc);
++		if (!e->ep) {
++			log_err("qcom usb: no endpoint for %02x\n", e->address);
++			return -ENODEV;
++		}
++		/*
++		 * and the caller's packet size: autoconfig writes a full-speed one (64 bytes for bulk) for gadgets that
++		 * keep their high-speed descriptors apart. The controller took 64 while the host was told 512, and every
++		 * packet longer than 64 bytes was refused (seen on the phone: commands went, downloads did not).
++		 */
++		e->desc.wMaxPacketSize = d->wMaxPacketSize;
++		qdbg("endpoint %02x is %s (%02x, %u bytes)\n", e->address, e->ep->name, e->desc.bEndpointAddress,
++		     le16_to_cpu(e->desc.wMaxPacketSize));
++		/* what the host is told is the endpoint the controller really has */
++		d->bEndpointAddress = e->desc.bEndpointAddress;
++		e->ep->driver_data = e;
++		e->req = usb_ep_alloc_request(e->ep, 0);
++		if (!e->req)
++			return -ENOMEM;
++		e->req->context = e;
++		e->req->complete = qusb_complete;
++		qusb.neps++;
++	}
++	return 0;
++}
++
++static void qusb_disable(void)
++{
++	for (int i = 0; i < qusb.neps; i++) {
++		if (qusb.eps[i].busy)
++			usb_ep_dequeue(qusb.eps[i].ep, qusb.eps[i].req);
++		usb_ep_disable(qusb.eps[i].ep);
++		qusb.eps[i].busy = false;
++	}
++	if (qusb.configured) {
++		qusb.configured = false;
++		if (fbs.on)
++			printf(STATUS "usb: the host is gone\n");
++		fbs.total = 0;
++		qusb_state(USB_DEVICE_STATE_DISCONNECTED);
++	}
++}
++
++static int qusb_set_config(u16 value)
++{
++	qdbg("set configuration %u\n", value);
++	qusb_disable();
++	if (value == 0)
++		return 0;
++	if (value != qusb.config[5])	/* bConfigurationValue */
++		return -EINVAL;
++	for (int i = 0; i < qusb.neps; i++) {
++		int ret = usb_ep_enable(qusb.eps[i].ep, &qusb.eps[i].desc);
++
++		qdbg("enable %02x: %d\n", qusb.eps[i].address, ret);
++		if (ret) {
++			log_err("qcom usb: endpoint %02x not enabled: %d\n", qusb.eps[i].address, ret);
++			return ret;
++		}
++	}
++	qusb.configured = true;
++	if (fbs.on)
++		printf(STATUS "usb: the host is connected\n");
++	qusb_state(USB_DEVICE_STATE_CONNECTED);
++	return 0;
++}
++
++static void qusb_ep0_complete(struct usb_ep *ep, struct usb_request *req)
++{
++}
++
++static int qusb_string(u8 index, void *buf)
++{
++	const u8 *s;
++
++	if (index >= qusb.set.string_count || !qusb.set.strings[index])
++		return -EINVAL;
++	s = qusb.set.strings[index];
++	memcpy(buf, s, s[0]);
++	return s[0];
++}
++
++static int qusb_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
++{
++	u16 w_length = le16_to_cpu(ctrl->wLength);
++	u16 w_value = le16_to_cpu(ctrl->wValue);
++	struct usb_request *req = qusb.ep0_req;
++	u8 *buf = req->buf;
++	int value = -EOPNOTSUPP;
++
++	qdbg("setup %02x %02x %04x %04x %04x\n", ctrl->bRequestType, ctrl->bRequest, w_value,
++	     le16_to_cpu(ctrl->wIndex), w_length);
++	if ((ctrl->bRequestType & USB_TYPE_MASK) != USB_TYPE_STANDARD)
++		return -EOPNOTSUPP;
++
++	switch (ctrl->bRequest) {
++	case USB_REQ_GET_DESCRIPTOR:
++		switch (w_value >> 8) {
++		case USB_DT_DEVICE:
++			memcpy(buf, qusb.set.device_descriptor, USB_DT_DEVICE_SIZE);
++			buf[7] = gadget->ep0->maxpacket;	/* bMaxPacketSize0 */
++			/*
++			 * USB 2.0 without a BOS, as U-Boot's own gadgets are: the caller's 2.10 and BOS promise Link
++			 * Power Management, which U-Boot's DWC3 does not do. Windows took the promise, put the idle
++			 * link into L1, and the device was gone from the bus three seconds after it came (seen on
++			 * the phone).
++			 */
++			put_unaligned_le16(0x0200, buf + 2);
++			value = USB_DT_DEVICE_SIZE;
++			break;
++		case USB_DT_DEVICE_QUALIFIER:
++			if (!qusb.set.device_qualifier)
++				break;
++			memcpy(buf, qusb.set.device_qualifier, sizeof(struct usb_qualifier_descriptor));
++			value = sizeof(struct usb_qualifier_descriptor);
++			break;
++		case USB_DT_OTHER_SPEED_CONFIG:
++		case USB_DT_CONFIG:
++			memcpy(buf, qusb.config, qusb.config_len);
++			buf[1] = w_value >> 8;
++			value = qusb.config_len;
++			break;
++		case USB_DT_STRING:
++			value = qusb_string(w_value & 0xff, buf);
++			break;
++		}
++		break;
++	case USB_REQ_SET_CONFIGURATION:
++		value = qusb_set_config(w_value);
++		break;
++	case USB_REQ_GET_CONFIGURATION:
++		buf[0] = qusb.configured ? qusb.config[5] : 0;
++		value = 1;
++		break;
++	case USB_REQ_SET_INTERFACE:
++		value = w_value == 0 ? 0 : -EINVAL;
++		break;
++	case USB_REQ_GET_INTERFACE:
++		buf[0] = 0;
++		value = 1;
++		break;
++	}
++	if (value < 0)
++		return value;
++	req->length = min_t(u16, w_length, value);
++	req->zero = req->length < w_length;
++	req->complete = qusb_ep0_complete;
++	return usb_ep_queue(gadget->ep0, req, 0);
++}
++
++static void qusb_disconnect(struct usb_gadget *gadget)
++{
++	qdbg("disconnect or reset\n");
++	qusb_disable();
++}
++
++static int qusb_bind(struct usb_gadget *gadget)
++{
++	qusb.gadget = gadget;
++	qusb.ep0_req = usb_ep_alloc_request(gadget->ep0, 0);
++	if (!qusb.ep0_req)
++		return -ENOMEM;
++	qusb.ep0_req->buf = memalign(ARCH_DMA_MINALIGN, CONFIG_MAX);
++	if (!qusb.ep0_req->buf)
++		return -ENOMEM;
++	return qusb_take_config();
++}
++
++static void qusb_unbind(struct usb_gadget *gadget)
++{
++	for (int i = 0; i < qusb.neps; i++) {
++		usb_ep_free_request(qusb.eps[i].ep, qusb.eps[i].req);
++		free(qusb.eps[i].bounce);
++	}
++	qusb.neps = 0;
++	free(qusb.ep0_req->buf);
++	usb_ep_free_request(gadget->ep0, qusb.ep0_req);
++	qusb.ep0_req = NULL;
++	qusb.gadget = NULL;
++}
++
++static struct usb_gadget_driver qusb_driver = {
++	.function = "qcom-usb-device",
++	.speed = USB_SPEED_HIGH,
++	.bind = qusb_bind,
++	.unbind = qusb_unbind,
++	.setup = qusb_setup,
++	.disconnect = qusb_disconnect,
++	.reset = qusb_disconnect,
++};
++
++static efi_status_t EFIAPI qusb_start(void *descriptors)
++{
++	EFI_ENTRY("%p", descriptors);
++	return EFI_EXIT(EFI_UNSUPPORTED);
++}
++
++static efi_status_t EFIAPI qusb_start_ex(struct efi_qcom_usb_descriptor_set *set)
++{
++	int ret;
++
++	EFI_ENTRY("%p", set);
++	if (!set || !set->device_descriptor || !set->descriptors || !set->descriptors[0])
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	if (qusb.started)
++		return EFI_EXIT(EFI_ALREADY_STARTED);
++	qusb.set = *set;
++	qusb.debug = env_get_yesno("hakios_usb_debug") == 1;
++	fbs.on = env_get_yesno("hakios_status") != 0;
++	if (fbs.on)
++		printf(STATUS "usb: up, waiting for the host\n");
++	qusb.ev_head = qusb.ev_tail = 0;
++	ret = udc_device_get_by_index(0, &qusb.udc);
++	if (ret) {
++		log_err("qcom usb: no USB device controller: %d\n", ret);
++		return EFI_EXIT(EFI_DEVICE_ERROR);
++	}
++	ret = usb_gadget_register_driver(&qusb_driver);
++	if (ret) {
++		log_err("qcom usb: the gadget did not start: %d\n", ret);
++		udc_device_put(qusb.udc);
++		return EFI_EXIT(EFI_DEVICE_ERROR);
++	}
++	qusb.started = true;
++	return EFI_EXIT(EFI_SUCCESS);
++}
++
++static efi_status_t EFIAPI qusb_stop(void)
++{
++	EFI_ENTRY("");
++	if (!qusb.started)
++		return EFI_EXIT(EFI_NOT_STARTED);
++	qusb_disable();
++	usb_gadget_unregister_driver(&qusb_driver);
++	udc_device_put(qusb.udc);
++	qusb.started = false;
++	return EFI_EXIT(EFI_SUCCESS);
++}
++
++static efi_status_t EFIAPI qusb_send(u8 endpoint, u64 size, void *buffer)
++{
++	struct qusb_ep *e;
++	struct usb_request *req;
++	u64 length = size;
++	size_t own;
++	int ret;
++
++	EFI_ENTRY("%02x, %llu, %p", endpoint, size, buffer);
++	e = qusb_find(endpoint);
++	if (!e || !buffer)
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	if (!qusb.configured)
++		return EFI_EXIT(EFI_NOT_READY);
++	if (e->busy)
++		return EFI_EXIT(EFI_ALREADY_STARTED);
++	/* a receive is of whole packets: the host's last one is short, or the length was a multiple anyway */
++	if (!(endpoint & USB_DIR_IN))
++		length = roundup(size, (u64)e->ep->maxpacket);
++	req = e->req;
++	own = qusb_buffer_size(buffer);
++	if (own >= length) {
++		req->buf = buffer;
++	} else {
++		if (e->bounce_size < length) {
++			free(e->bounce);
++			e->bounce = memalign(ARCH_DMA_MINALIGN, length);
++			e->bounce_size = e->bounce ? length : 0;
++			if (!e->bounce)
++				return EFI_EXIT(EFI_OUT_OF_RESOURCES);
++		}
++		req->buf = e->bounce;
++		if (endpoint & USB_DIR_IN)
++			memcpy(req->buf, buffer, size);
++	}
++	if (endpoint & USB_DIR_IN)
++		fbs_in(buffer, size);
++	req->length = length;
++	req->zero = 0;
++	e->user = buffer;
++	e->want = size;
++	e->busy = true;
++	ret = usb_ep_queue(e->ep, req, 0);
++	qdbg("send %02x %llu (%llu): %d\n", endpoint, size, length, ret);
++	if (ret) {
++		e->busy = false;
++		return EFI_EXIT(EFI_DEVICE_ERROR);
++	}
++	return EFI_EXIT(EFI_SUCCESS);
++}
++
++static efi_status_t EFIAPI qusb_handle_event(u32 *msg, u64 *payload_size, union efi_qcom_usb_event_data *payload)
++{
++	EFI_ENTRY("%p, %p, %p", msg, payload_size, payload);
++	if (!msg || !payload_size || !payload)
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	if (!qusb.started)
++		return EFI_EXIT(EFI_NOT_STARTED);
++	if (qusb.ev_head == qusb.ev_tail)
++		dm_usb_gadget_handle_interrupts(qusb.udc);
++	if (qusb.ev_head == qusb.ev_tail) {
++		*msg = USB_DEVICE_EVENT_NO_EVENT;
++		*payload_size = 0;
++		return EFI_EXIT(EFI_SUCCESS);
++	}
++	*msg = qusb.events[qusb.ev_head].msg;
++	*payload = qusb.events[qusb.ev_head].data;
++	*payload_size = sizeof(*payload);
++	qusb.ev_head = (qusb.ev_head + 1) % MAX_EVENTS;
++	return EFI_EXIT(EFI_SUCCESS);
++}
++
++static efi_status_t EFIAPI qusb_allocate_transfer_buffer(u64 size, void **buffer)
++{
++	EFI_ENTRY("%llu, %p", size, buffer);
++	if (!buffer || !size)
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	for (int i = 0; i < MAX_BUFFERS; i++) {
++		size_t room;
++
++		if (qusb.buffers[i].buf)
++			continue;
++		/* room for a receive rounded up to whole packets, so that the controller fills it directly */
++		room = roundup(size, SZ_4K) + SZ_4K;
++		qusb.buffers[i].buf = memalign(SZ_4K, room);
++		if (!qusb.buffers[i].buf)
++			return EFI_EXIT(EFI_OUT_OF_RESOURCES);
++		qusb.buffers[i].size = room;
++		*buffer = qusb.buffers[i].buf;
++		return EFI_EXIT(EFI_SUCCESS);
++	}
++	return EFI_EXIT(EFI_OUT_OF_RESOURCES);
++}
++
++static efi_status_t EFIAPI qusb_free_transfer_buffer(void *buffer)
++{
++	EFI_ENTRY("%p", buffer);
++	for (int i = 0; i < MAX_BUFFERS; i++) {
++		if (qusb.buffers[i].buf == buffer) {
++			free(buffer);
++			qusb.buffers[i].buf = NULL;
++			qusb.buffers[i].size = 0;
++			return EFI_EXIT(EFI_SUCCESS);
++		}
++	}
++	return EFI_EXIT(EFI_INVALID_PARAMETER);
++}
++
++static efi_status_t EFIAPI qusb_abort_xfer(u8 endpoint)
++{
++	struct qusb_ep *e;
++
++	EFI_ENTRY("%02x", endpoint);
++	e = qusb_find(endpoint);
++	if (!e)
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	if (e->busy)
++		usb_ep_dequeue(e->ep, e->req);
++	return EFI_EXIT(EFI_SUCCESS);
++}
++
++static efi_status_t EFIAPI qusb_set_endpoint_stall_state(u8 endpoint, bool stall)
++{
++	struct qusb_ep *e;
++	int ret;
++
++	EFI_ENTRY("%02x, %d", endpoint, stall);
++	e = qusb_find(endpoint);
++	if (!e)
++		return EFI_EXIT(EFI_INVALID_PARAMETER);
++	ret = stall ? usb_ep_set_halt(e->ep) : usb_ep_clear_halt(e->ep);
++	return EFI_EXIT(ret ? EFI_DEVICE_ERROR : EFI_SUCCESS);
++}
++
++static struct efi_qcom_usb_device_protocol qusb_protocol = {
++	.revision = 0x00010001,
++	.start = qusb_start,
++	.send = qusb_send,
++	.handle_event = qusb_handle_event,
++	.allocate_transfer_buffer = qusb_allocate_transfer_buffer,
++	.free_transfer_buffer = qusb_free_transfer_buffer,
++	.stop = qusb_stop,
++	.abort_xfer = qusb_abort_xfer,
++	.set_endpoint_stall_state = qusb_set_endpoint_stall_state,
++	.start_ex = qusb_start_ex,
++};
++
++static const efi_guid_t efi_qcom_usb_device_guid = EFI_QCOM_USB_DEVICE_PROTOCOL_GUID;
++
++/**
++ * efi_qcom_usb_register() - install Qualcomm's EFI_USB_DEVICE_PROTOCOL
++ *
++ * Return: status code
++ */
++efi_status_t efi_qcom_usb_register(void)
++{
++	efi_handle_t handle = NULL;
++
++	return efi_install_multiple_protocol_interfaces(&handle, &efi_qcom_usb_device_guid, &qusb_protocol, NULL);
++}
+diff --git a/lib/efi_loader/efi_setup.c b/lib/efi_loader/efi_setup.c
+index f302bb62..ab5a9854 100644
+--- a/lib/efi_loader/efi_setup.c
++++ b/lib/efi_loader/efi_setup.c
+@@ -325,6 +325,12 @@ efi_status_t efi_init_obj_list(void)
+ 			goto out;
+ 	}
+ 
++	if (IS_ENABLED(CONFIG_EFI_QCOM_USB_DEVICE)) {
++		ret = efi_qcom_usb_register();
++		if (ret != EFI_SUCCESS)
++			goto out;
++	}
++
+ 	if (IS_ENABLED(CONFIG_EFI_RISCV_BOOT_PROTOCOL)) {
+ 		ret = efi_riscv_register();
+ 		if (ret != EFI_SUCCESS)

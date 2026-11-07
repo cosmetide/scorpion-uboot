@@ -34,6 +34,7 @@ jobs:
         run: |
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0001-x670-lk-display-port.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0002-x670-musb-fastboot.patch"
+          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0003-hakios-ram-loader.patch"
 
       - name: Configure and build
         run: |
