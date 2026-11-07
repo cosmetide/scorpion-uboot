@@ -1,0 +1,10 @@
+--- a/cmd/fastboot.c
++++ b/cmd/fastboot.c
+@@ -115,7 +115,6 @@
+ 
+ 	x670_usb_status("USB TEST 4: WAITING FOR PC");
+ 	while (1) {
+-		watchdog_reset();
+ 		if (g_dnl_detach()) {
+ 			x670_usb_status("USB HOST DETACHED");
+ 			break;
