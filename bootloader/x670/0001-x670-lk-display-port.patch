@@ -445,7 +445,7 @@ index 00000000..f078a279
 +# CONFIG_CMD_XIMG is not set
 +# CONFIG_CMD_NET is not set
 +# CONFIG_CMD_USB is not set
-+# CONFIG_USB is not set
++CONFIG_USB=y
 +# CONFIG_MMC is not set
 +# CONFIG_DM_SERIAL is not set
 diff --git a/include/configs/x670.h b/include/configs/x670.h
