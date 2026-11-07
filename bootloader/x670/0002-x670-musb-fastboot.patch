@@ -57,10 +57,47 @@ index e71f8735..9b1240ad 100644
  			break;
  		schedule();
 diff --git a/drivers/phy/phy-mtk-tphy.c b/drivers/phy/phy-mtk-tphy.c
-index 0a45dc58..625fb9b2 100644
+index 0a45dc58..16afeb72 100644
 --- a/drivers/phy/phy-mtk-tphy.c
 +++ b/drivers/phy/phy-mtk-tphy.c
-@@ -799,7 +799,8 @@ static int mtk_phy_xlate(struct phy *phy,
+@@ -758,6 +758,36 @@ static int mtk_phy_power_off(struct phy *phy)
+ 	return 0;
+ }
+ 
++static int mtk_phy_set_mode(struct phy *phy, enum phy_mode mode, int submode)
++{
++	struct mtk_tphy *tphy = dev_get_priv(phy->dev);
++	struct mtk_phy_instance *instance = tphy->phys[phy->id];
++	void __iomem *reg;
++	u32 val;
++
++	if (instance->type != PHY_TYPE_USB2)
++		return 0;
++
++	reg = instance->u2_banks.com + U3P_U2PHYDTM1;
++	val = readl(reg);
++	switch (mode) {
++	case PHY_MODE_USB_DEVICE:
++		val |= P2C_FORCE_IDDIG | P2C_RG_IDDIG;
++		break;
++	case PHY_MODE_USB_HOST:
++		val = (val | P2C_FORCE_IDDIG) & ~P2C_RG_IDDIG;
++		break;
++	case PHY_MODE_USB_OTG:
++		val &= ~(P2C_FORCE_IDDIG | P2C_RG_IDDIG);
++		break;
++	default:
++		return -EINVAL;
++	}
++	writel(val, reg);
++
++	return 0;
++}
++
+ static int mtk_phy_exit(struct phy *phy)
+ {
+ 	struct mtk_tphy *tphy = dev_get_priv(phy->dev);
+@@ -799,7 +829,8 @@ static int mtk_phy_xlate(struct phy *phy,
  	}
  
  	phy->id = index;
@@ -70,6 +107,14 @@ index 0a45dc58..625fb9b2 100644
  	if (!(instance->type == PHY_TYPE_USB2 ||
  	      instance->type == PHY_TYPE_USB3 ||
  	      instance->type == PHY_TYPE_SATA ||
+@@ -831,6 +862,7 @@ static const struct phy_ops mtk_tphy_ops = {
+ 	.exit		= mtk_phy_exit,
+ 	.power_on	= mtk_phy_power_on,
+ 	.power_off	= mtk_phy_power_off,
++	.set_mode	= mtk_phy_set_mode,
+ 	.of_xlate	= mtk_phy_xlate,
+ };
+ 
 diff --git a/drivers/usb/musb-new/mt85xx.c b/drivers/usb/musb-new/mt85xx.c
 index 14b28bba..3fa24ebe 100644
 --- a/drivers/usb/musb-new/mt85xx.c
