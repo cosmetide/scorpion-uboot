@@ -3,10 +3,11 @@
 Experimental mainline U-Boot port for Infinix Note 12 G96 (X670, MT6781).
 
 The first milestone uses LK's Android boot flow to start U-Boot, reuses LK's
-initialized DRAM and command-mode display pipeline, and draws a labeled
-`X670 U-BOOT TEST 1` frame. It does not initialize X670 USB or UFS yet, and it
-has not been tested on the phone. The image must be reviewed before any device
-flash.
+initialized DRAM and command-mode display pipeline, and draws a labeled screen.
+That handoff and display test succeeded on the phone. The next build attempts
+USB device mode through the MT6781 MUSB controller and exposes U-Boot Fastboot
+for RAM downloads. USB enumeration and image transfer still need on-device
+validation; UFS storage is not initialized by this port.
 
 ## Build
 
@@ -16,8 +17,8 @@ builds the U-Boot ELF, raw binary and gzip binary. Download the
 
 The workflow builds pinned U-Boot commit
 [`ece349ade2973e220f524ce59e59711cc919263f`](https://github.com/u-boot/u-boot/commit/ece349ade2973e220f524ce59e59711cc919263f)
-with the X670 changes in
-[`bootloader/x670/0001-x670-lk-display-port.patch`](bootloader/x670/0001-x670-lk-display-port.patch).
+with the X670 changes in the patches under
+[`bootloader/x670`](bootloader/x670/).
 
 ## Package locally with the phone's stock boot image
 
@@ -34,7 +35,7 @@ This only creates an image file. It does not flash or reboot the phone.
 
 ## Next work
 
-After the screen test works, bring up MT6781 USB device mode and the HakiOS
-loader protocol. That transport is needed to send the multi-gigabyte iOS
-system image into RAM. The current Android boot image's initrd window is only
-64 MiB, so it cannot carry the system image itself.
+After Fastboot enumerates reliably, extend the RAM download path for the XNU
+kernel and iOS root image and add the HakiOS handoff protocol. The current
+Android boot image's initrd window is only 64 MiB, so it cannot carry the
+system image itself.
