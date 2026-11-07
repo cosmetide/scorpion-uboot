@@ -1,0 +1,10 @@
+--- a/board/mediatek/x670/x670.c
++++ b/board/mediatek/x670/x670.c
+@@ -169,6 +169,7 @@
+ 
+ static void x670_next_line(void)
+ {
++	x670_flush_console();
+ 	x670_log_x = X670_LOG_X;
+ 	x670_log_y += X670_LOG_LINE_STEP;
+ 	if (x670_log_y > X670_FB_HEIGHT - 16)
