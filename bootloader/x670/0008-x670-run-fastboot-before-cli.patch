@@ -1,0 +1,18 @@
+diff --git a/common/main.c b/common/main.c
+--- a/common/main.c
++++ b/common/main.c
+@@ -51,7 +51,13 @@ void main_loop(void)
+ #ifdef CONFIG_TARGET_X670
+ 	x670_usb_status("TRACE: MAIN LOOP ENTERED");
+ #endif
+ 
+ 	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
+ 
++#ifdef CONFIG_TARGET_X670
++	x670_usb_status("USB: FASTBOOT ENTRY");
++	cli_simple_run_command("fastboot usb 0", 0);
++	x670_usb_status("USB: FASTBOOT EXITED");
++#endif
++
+ 	if (IS_ENABLED(CONFIG_VERSION_VARIABLE))
+ 		env_set("ver", version_string);  /* set version variable */
