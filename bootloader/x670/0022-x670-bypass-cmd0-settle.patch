@@ -1,0 +1,16 @@
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+index 2e565560..33333333 100644
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -572,9 +572,12 @@ static int mmc_go_idle(struct mmc *mmc)
+ 	if (err)
+ 		return err;
+ 
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC CMD0: POST-WAIT BYPASSED");
++#else
+ 	udelay(2000);
++#endif
+ 
+ 	return 0;
+ }
