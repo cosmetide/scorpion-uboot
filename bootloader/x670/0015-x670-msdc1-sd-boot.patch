@@ -62,7 +62,7 @@ index 0000000..1111111 100644
  CONFIG_BOOTDELAY=0
  CONFIG_USE_BOOTCOMMAND=y
 -CONFIG_BOOTCOMMAND="fastboot usb 0"
-+CONFIG_BOOTCOMMAND="echo TEST 3: MMC DEVICE; mmc dev 0 && echo TEST 4: MMC RESCAN && mmc rescan && echo TEST 5: FAT LOAD && fatload mmc 0:1 ${loadaddr} scorpion-boot.img && echo TEST 6: XNU HANDOFF && bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}"
++CONFIG_BOOTCOMMAND="echo SD BOOT PATH RETURNED"
  CONFIG_BLK=y
 +CONFIG_MMC=y
 +CONFIG_MMC_MTK=y
@@ -224,23 +224,52 @@ index 0000000..1111111 100644
 +extern void x670_boot_status(const char *status);
  #endif
  
-@@ -48,6 +48,9 @@ void main_loop(void)
- {
- 	const char *s;
-+#ifdef CONFIG_TARGET_X670
-+	int ret;
-+#endif
+@@ -38,6 +39,36 @@
+ #endif
  
++#ifdef CONFIG_TARGET_X670
++static int x670_try_sd_boot(void)
++{
++	int ret;
++
++	x670_boot_status("TEST 3: SELECT MMC 0");
++	ret = run_command("mmc dev 0", 0);
++	if (ret) {
++		x670_boot_status("TEST 3 FAILED: MMC DEVICE");
++		return ret;
++	}
++
++	x670_boot_status("TEST 4: RESCAN SD");
++	ret = run_command("mmc rescan", 0);
++	if (ret) {
++		x670_boot_status("TEST 4 FAILED: MMC RESCAN");
++		return ret;
++	}
++
++	x670_boot_status("TEST 5: LOAD XNU SHIM");
++	ret = run_command("fatload mmc 0:1 ${loadaddr} scorpion-boot.img", 0);
++	if (ret) {
++		x670_boot_status("TEST 5 FAILED: FAT LOAD");
++		return ret;
++	}
++
++	x670_boot_status("TEST 6: HANDOFF TO XNU");
++	ret = run_command("bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}", 0);
++	if (ret)
++		x670_boot_status("TEST 6 FAILED: BOOTM");
++	return ret;
++}
++#endif
++
 @@ -55,6 +55,9 @@
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
  #ifdef CONFIG_TARGET_X670
 +	x670_boot_status("TEST 2: START SD AUTOBOOT");
-+	ret = cli_simple_run_command("run bootcmd", 0);
-+	if (ret)
-+		x670_boot_status("TEST 7: BOOTCMD FAILED - START FASTBOOT");
++	if (x670_try_sd_boot())
++		x670_boot_status("TEST 7: SD BOOT FAILED - U-BOOT CLI");
 +	else
-+		x670_boot_status("TEST 7: BOOTCMD RETURNED - START FASTBOOT");
- 	x670_usb_status("USB: FASTBOOT ENTRY");
- 	cli_simple_run_command("fastboot usb 0", 0);
- 	x670_usb_status("USB: FASTBOOT EXITED");
++		x670_boot_status("TEST 7: BOOTM RETURNED - U-BOOT CLI");
+-	x670_usb_status("USB: FASTBOOT ENTRY");
+-	cli_simple_run_command("fastboot usb 0", 0);
+-	x670_usb_status("USB: FASTBOOT EXITED");
