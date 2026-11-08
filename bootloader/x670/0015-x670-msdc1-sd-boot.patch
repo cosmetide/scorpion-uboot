@@ -199,9 +199,29 @@ index 0000000..1111111 100644
 +
 +void x670_boot_status(const char *status)
 +{
-+	x670_console_write("\n");
++	unsigned int saved_row, saved_col;
++	static bool started;
++
++	if (!started) {
++		fill_screen(X670_FBCON_BG);
++		x670_fbcon_row = 0;
++		x670_fbcon_col = 0;
++		flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++		dsb();
++		refresh_panel();
++		x670_fbcon_row = 1;
++		x670_fbcon_col = 0;
++		started = true;
++	}
++
++	saved_row = x670_fbcon_row;
++	saved_col = x670_fbcon_col;
++	x670_fbcon_row = 0;
++	x670_fbcon_col = 0;
++	x670_fbcon_clear_row(0);
 +	x670_console_write(status);
-+	x670_console_write("\n");
++	x670_fbcon_row = saved_row;
++	x670_fbcon_col = saved_col;
 +}
 +
  int board_late_init(void)
@@ -209,8 +229,11 @@ index 0000000..1111111 100644
  	x670_fbcon_init();
 -	return 0;
 -}
++	x670_boot_status("TEST 1: SD POWER/PIN INIT");
 +	if (x670_sd_prepare())
 +		x670_boot_status("TEST 1: SD INIT FAILED");
++	else
++		x670_boot_status("TEST 1: SD INIT OK");
 +	return 0;
 +}
 diff --git a/common/main.c b/common/main.c
@@ -252,6 +275,7 @@ index 0000000..1111111 100644
 +	}
 +	if (ret)
 +		x670_boot_status("TEST 7: SD BOOT FAILED - CHECK ABOVE");
++	else
 +		x670_boot_status("TEST 7: BOOTM RETURNED");
  	x670_usb_status("USB: FASTBOOT ENTRY");
  	cli_simple_run_command("fastboot usb 0", 0);
