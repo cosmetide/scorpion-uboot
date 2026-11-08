@@ -5,6 +5,7 @@
  #include <asm/cache.h>
  #include <asm/io.h>
 +#include <asm/global_data.h>
++#include <time.h>
  #include <asm/system.h>
  #include <init.h>
  #include <linux/errno.h>
@@ -48,6 +49,23 @@
 +static bool x670_log_dirty;
 +static bool x670_display_ready;
 +static unsigned int x670_ansi_state;
++
++#define X670_HISTORY_LINES 256
++#define X670_HISTORY_VISIBLE (X670_FBCON_ROWS - 1)
++#define X670_KPD_MEM1 0x10010004UL
++#define X670_PMIC_TOPSTATUS 0x0028
++
++static char x670_history[X670_HISTORY_LINES][X670_FBCON_COLS + 1];
++static char x670_history_line[X670_FBCON_COLS + 1];
++static unsigned int x670_history_head;
++static unsigned int x670_history_count;
++static unsigned int x670_history_len;
++static unsigned int x670_history_total;
++static unsigned int x670_history_back;
++static unsigned int x670_history_ansi_state;
++
++static int x670_pwrap_read(u16 addr, u16 *value);
++void x670_console_poll(void);
 +
 +static void x670_mark_dirty(unsigned int first, unsigned int last)
 +{
@@ -94,10 +112,10 @@
 +static void x670_fbcon_newline(void)
 +{
 +	x670_fbcon_col = 0;
-+	x670_fbcon_row = (x670_fbcon_row + 1) % X670_FBCON_ROWS;
-+	/* Match XNU: wrap rows and clear the next line for readable output. */
++	x670_fbcon_row = (x670_fbcon_row + 1) % X670_HISTORY_VISIBLE;
++	/* Keep the footer reserved; wrap log rows like the XNU console. */
 +	x670_fbcon_clear_row(x670_fbcon_row);
-+	x670_fbcon_clear_row((x670_fbcon_row + 1) % X670_FBCON_ROWS);
++	x670_fbcon_clear_row((x670_fbcon_row + 1) % X670_HISTORY_VISIBLE);
 +}
 +
 +static void x670_render_char(char c)
@@ -163,6 +181,189 @@
 +	x670_fbcon_col++;
 +}
 +
++
++static void x670_history_commit(void)
++{
++	unsigned int slot, i;
++
++	if (x670_history_count < X670_HISTORY_LINES) {
++		slot = (x670_history_head + x670_history_count) %
++			X670_HISTORY_LINES;
++		x670_history_count++;
++	} else {
++		x670_history_head = (x670_history_head + 1) %
++			X670_HISTORY_LINES;
++		slot = (x670_history_head + x670_history_count - 1) %
++			X670_HISTORY_LINES;
++	}
++	for (i = 0; i < X670_FBCON_COLS; i++)
++		x670_history[slot][i] = x670_history_line[i];
++	x670_history[slot][X670_FBCON_COLS] = '\0';
++	for (i = 0; i <= X670_FBCON_COLS; i++)
++		x670_history_line[i] = '\0';
++	x670_history_len = 0;
++	x670_history_total++;
++}
++
++static void x670_history_char(char c)
++{
++	unsigned int spaces, i;
++
++	if (x670_history_ansi_state == 1) {
++		x670_history_ansi_state = (c == '[') ? 2 : 0;
++		return;
++	}
++	if (x670_history_ansi_state == 2) {
++		if (c >= 0x40 && c <= 0x7e)
++			x670_history_ansi_state = 0;
++		return;
++	}
++	if (c == '\033') {
++		x670_history_ansi_state = 1;
++		return;
++	}
++	if (c == '\n') {
++		x670_history_commit();
++		return;
++	}
++	if (c == '\r') {
++		for (i = 0; i <= X670_FBCON_COLS; i++)
++			x670_history_line[i] = '\0';
++		x670_history_len = 0;
++		return;
++	}
++	if (c == '\b') {
++		if (x670_history_len) {
++			x670_history_line[--x670_history_len] = '\0';
++		}
++		return;
++	}
++	if (c == '\t') {
++		spaces = 8 - (x670_history_len & 7);
++		while (spaces--) {
++			if (x670_history_len >= X670_FBCON_COLS)
++				x670_history_commit();
++			x670_history_line[x670_history_len++] = ' ';
++			x670_history_line[x670_history_len] = '\0';
++		}
++		return;
++	}
++	if (c < 0x20 || c > 0x7e)
++		return;
++	if (x670_history_len >= X670_FBCON_COLS)
++		x670_history_commit();
++	x670_history_line[x670_history_len++] = c;
++	x670_history_line[x670_history_len] = '\0';
++}
++
++static const char *x670_history_get(unsigned int seq)
++{
++	unsigned int oldest = x670_history_total - x670_history_count;
++	unsigned int slot;
++
++	if (seq == x670_history_total && x670_history_len)
++		return x670_history_line;
++	if (seq < oldest || seq >= x670_history_total)
++		return NULL;
++	slot = (x670_history_head + seq - oldest) % X670_HISTORY_LINES;
++	return x670_history[slot];
++}
++
++static unsigned int x670_history_max_back(void)
++{
++	unsigned int total = x670_history_total + (x670_history_len ? 1 : 0);
++	unsigned int oldest = x670_history_total - x670_history_count;
++	unsigned int available = total - oldest;
++
++	return available > X670_HISTORY_VISIBLE ?
++		available - X670_HISTORY_VISIBLE : 0;
++}
++
++static void x670_history_redraw(void)
++{
++	unsigned int total, oldest, end, start, row, seq, col;
++	const char *line;
++	const char *footer = x670_history_back ?
++		"LOG HISTORY  VOL+ OLDER  VOL- NEWER" :
++		"LOG LIVE  VOL+ OLDER  VOL- NEWER";
++
++	fill_screen(X670_FBCON_BG);
++	total = x670_history_total + (x670_history_len ? 1 : 0);
++	oldest = x670_history_total - x670_history_count;
++	end = total - x670_history_back;
++	start = end > X670_HISTORY_VISIBLE ? end - X670_HISTORY_VISIBLE : 0;
++	if (start < oldest)
++		start = oldest;
++	for (row = 0, seq = start; row < X670_HISTORY_VISIBLE && seq < end;
++	     row++, seq++) {
++		line = x670_history_get(seq);
++		if (!line)
++			continue;
++		for (col = 0; col < X670_FBCON_COLS && line[col]; col++)
++			draw_char(col * 8 * X670_FBCON_SCALE,
++				  row * 16 * X670_FBCON_SCALE,
++				  line[col], X670_FBCON_SCALE, X670_FBCON_FG);
++	}
++	row = X670_FBCON_ROWS - 1;
++	for (col = 0; footer[col] && col < X670_FBCON_COLS; col++)
++		draw_char(col * 8 * X670_FBCON_SCALE,
++			  row * 16 * X670_FBCON_SCALE,
++			  footer[col], X670_FBCON_SCALE, X670_FBCON_FG);
++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++	dsb();
++	refresh_panel();
++
++	/* Keep the live cursor synchronized while the user views older lines. */
++	x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
++	x670_fbcon_col = x670_history_len;
++}
++
++void x670_console_poll(void)
++{
++	static unsigned int last_poll;
++	static unsigned int next_up_repeat;
++	static unsigned int next_down_repeat;
++	static bool was_up;
++	static bool was_down;
++	static bool keys_initialized;
++	unsigned int now = get_timer(0);
++	unsigned int kpd, max_back;
++	u16 topstatus = 0;
++	bool up, down, moved = false;
++
++	if (!x670_display_ready || now - last_poll < 50)
++		return;
++	last_poll = now;
++	kpd = readl(X670_KPD_MEM1);
++	down = !(kpd & BIT(0));
++	up = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++		!(topstatus & BIT(3));
++	if (!keys_initialized) {
++		was_up = up;
++		was_down = down;
++		keys_initialized = true;
++		return;
++	}
++	max_back = x670_history_max_back();
++	if (up && (!was_up || now - next_up_repeat < 0x80000000U)) {
++		if (x670_history_back < max_back) {
++			x670_history_back++;
++			moved = true;
++		}
++		next_up_repeat = now + (was_up ? 140 : 350);
++	}
++	if (down && (!was_down || now - next_down_repeat < 0x80000000U)) {
++		if (x670_history_back) {
++			x670_history_back--;
++			moved = true;
++		}
++		next_down_repeat = now + (was_down ? 140 : 350);
++	}
++	was_up = up;
++	was_down = down;
++	if (moved)
++		x670_history_redraw();
++}
 +static void x670_console_char(char c)
 +{
 +	if (!x670_display_ready) {
@@ -176,14 +377,43 @@
 +		x670_early_count++;
 +		return;
 +	}
-+	x670_render_char(c);
++	x670_history_char(c);
++	if (!x670_history_back)
++		x670_render_char(c);
++	else {
++		x670_fbcon_row = x670_history_total % X670_FBCON_ROWS;
++		x670_fbcon_col = x670_history_len;
++	}
 +}
 +
++
++static void x670_draw_footer(void)
++{
++	const char *text = x670_history_back ?
++		"LOG HISTORY  VOL+ OLDER  VOL- NEWER" :
++		"LOG LIVE  VOL+ OLDER  VOL- NEWER";
++	unsigned int row = X670_HISTORY_VISIBLE;
++	unsigned int y0 = row * 16 * X670_FBCON_SCALE;
++	unsigned int x, y, col;
++	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
++
++	for (y = y0; y < y0 + 16 * X670_FBCON_SCALE; y++) {
++		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32));
++		for (x = 0; x < X670_FB_WIDTH; x++)
++			line[x] = X670_FBCON_BG;
++	}
++	for (col = 0; text[col] && col < X670_FBCON_COLS; col++)
++		draw_char(col * 8 * X670_FBCON_SCALE, y0, text[col],
++			  X670_FBCON_SCALE, X670_FBCON_FG);
++	x670_mark_dirty(y0, y0 + 16 * X670_FBCON_SCALE);
++}
 +static void x670_console_write(const char *s)
 +{
 +	while (*s)
 +		x670_console_char(*s++);
++	x670_draw_footer();
 +	x670_flush_console();
++	x670_console_poll();
 +}
 +
 +static void x670_fbcon_init(void)
@@ -199,10 +429,11 @@
 +	x670_display_ready = true;
 +	x670_console_write("X670 U-BOOT framebuffer console\n");
 +	while (x670_early_count) {
-+		x670_render_char(x670_early_log[x670_early_head]);
++		x670_console_char(x670_early_log[x670_early_head]);
 +		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
 +		x670_early_count--;
 +	}
++	x670_draw_footer();
 +	x670_flush_console();
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();

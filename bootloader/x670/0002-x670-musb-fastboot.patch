@@ -2,12 +2,13 @@ diff --git a/cmd/fastboot.c b/cmd/fastboot.c
 index e71f8735..9b1240ad 100644
 --- a/cmd/fastboot.c
 +++ b/cmd/fastboot.c
-@@ -16,6 +16,12 @@
+@@ -16,6 +16,13 @@
  #include <linux/printk.h>
  #include <linux/stringify.h>
  
 +#ifdef CONFIG_TARGET_X670
 +extern void x670_usb_status(const char *status);
++extern void x670_console_poll(void);
 +#else
 +#define x670_usb_status(status)	((void)0)
 +#endif

@@ -8,3 +8,9 @@
  		if (g_dnl_detach()) {
  			x670_usb_status("USB HOST DETACHED");
  			break;
+@@ -121,2 +120,5 @@
+ 		schedule();
++#ifdef CONFIG_TARGET_X670
++		x670_console_poll();
++#endif
+ 		dm_usb_gadget_handle_interrupts(udc);
