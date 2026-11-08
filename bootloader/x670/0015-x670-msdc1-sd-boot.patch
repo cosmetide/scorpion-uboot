@@ -55,6 +55,36 @@ index 0000000..1111111 100644
  	{ .compatible = "mediatek,mt8189-mmc", .data = (ulong)&mt8189_compat },
  	{}
  };
+diff --git a/drivers/mmc/mtk-sd.c b/drivers/mmc/mtk-sd.c
+index 1111111..2222222 100644
+--- a/drivers/mmc/mtk-sd.c
++++ b/drivers/mmc/mtk-sd.c
+@@ -780,21 +780,23 @@ static int msdc_dma_done(struct msdc_host *host, int events)
+ {
+ 	int ret = 0;
+ 	u32 rawcmd, arg;
+ 
+-	if (!(events & MSDC_INT_XFER_COMPL)) {
++	if (events & MSDC_INT_DATTMO)
++		ret = -ETIMEDOUT;
++	else if (events & (MSDC_INT_DATCRCERR | MSDC_INT_GPDCSERR | MSDC_INT_BDCSERR))
++		ret = -EIO;
++	else if (!(events & MSDC_INT_XFER_COMPL))
++		ret = -EBADRQC;
++
++	if (ret) {
+ 		rawcmd = readl(&host->base->sdc_cmd);
+ 		arg = readl(&host->base->sdc_arg);
+-
+-		if (events & MSDC_INT_DATTMO)
+-			ret = -ETIMEDOUT;
+-		else if (events & (MSDC_INT_DATCRCERR | MSDC_INT_GPDCSERR | MSDC_INT_BDCSERR))
+-			ret = -EIO;
+-		else
+-			ret = -EBADRQC;
+ 
+ 		pr_err("MSDC: start data failure with %d, INT(0x%x), rawcmd=0x%x, arg=0x%x\n",
+ 		       ret, events, rawcmd, arg);
 diff --git a/configs/x670_defconfig b/configs/x670_defconfig
 index 0000000..1111111 100644
 @@ -18,8 +18,14 @@
