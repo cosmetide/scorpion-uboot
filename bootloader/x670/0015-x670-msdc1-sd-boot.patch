@@ -192,6 +192,8 @@ index 0000000..1111111 100644
 +	writel(0, X670_TOPCKGEN + 0x74);
 +	writel(1U << 14, X670_TOPCKGEN + 0x04);
 +	writel(BIT(4) | BIT(16), X670_INFRACFG_AO + 0x8c);
++	/* MSDC1 also needs its internal and source clock gates ungated. */
++	writel(BIT(1) | BIT(10), X670_INFRACFG_AO + 0xc4);
 +	dsb();
 +	printf("X670 SD: rails, pinmux and 26 MHz clocks ready\n");
 +	return 0;
