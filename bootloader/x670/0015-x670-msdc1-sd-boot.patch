@@ -252,6 +252,18 @@ index 0000000..1111111 100644
 +			x670_boot_status("SD: RESCAN FAILED");
 +	}
 +	if (!ret) {
++		x670_boot_status("SD: READ FAT PARTITION START");
++		if (run_command("mmc read ${loadaddr} 0x800 1", 0))
++			x670_boot_status("SD: RAW BLOCK READ FAILED");
++		else {
++			x670_boot_status("SD: RAW BLOCK READ OK; SECTOR DATA:");
++			run_command("md.b ${loadaddr} 0x0 0x40", 0);
++		}
++		x670_boot_status("SD: FAT FILESYSTEM INFO");
++		if (run_command("fatinfo mmc 1:1", 0))
++			x670_boot_status("SD: FATINFO FAILED");
++	}
++	if (!ret) {
 +		x670_boot_status("SD: PARTITION TABLE");
 +		ret = run_command("mmc part", 0);
 +		if (ret)
@@ -259,7 +271,7 @@ index 0000000..1111111 100644
 +	}
 +	if (!ret) {
 +		x670_boot_status("SD: FAT ROOT DIRECTORY");
-+		ret = run_command("fatls mmc 1:1 /", 0);
++		ret = run_command("fatls mmc 1:1", 0);
 +		if (ret)
 +			x670_boot_status("SD: FAT ROOT LIST FAILED");
 +	}
