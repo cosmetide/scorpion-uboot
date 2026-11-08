@@ -1,0 +1,69 @@
+diff --git a/drivers/mmc/mtk-sd.c b/drivers/mmc/mtk-sd.c
+index 901a66bb..60358cad 100644
+--- a/drivers/mmc/mtk-sd.c
++++ b/drivers/mmc/mtk-sd.c
+@@ -23,6 +23,9 @@
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/printk.h>
++#ifdef CONFIG_TARGET_X670
++extern void x670_boot_status(const char *status);
++#endif
+ 
+ /* MSDC_CFG */
+ #define MSDC_CFG_HS400_CK_MODE_EXT	BIT(22)
+@@ -561,8 +564,18 @@ static int msdc_start_command(struct msdc_host *host, struct mmc_cmd *cmd,
+ 	u32 blocks = 0;
+ 	int ret;
+ 
+-	if (!msdc_cmd_is_ready(host))
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: CHECK READY");
++#endif
++	if (!msdc_cmd_is_ready(host)) {
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: BUS NOT READY");
++#endif
+ 		return -EIO;
++	}
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: BUS READY");
++#endif
+ 
+ 	if (FIELD_GET(MSDC_FIFOCS_TXCNT, readl(&host->base->msdc_fifocs)) ||
+ 	    FIELD_GET(MSDC_FIFOCS_RXCNT, readl(&host->base->msdc_fifocs))) {
+@@ -581,6 +594,9 @@ static int msdc_start_command(struct msdc_host *host, struct mmc_cmd *cmd,
+ 
+ 	writel(blocks, &host->base->sdc_blk_num);
+ 	writel(cmd->cmdarg, &host->base->sdc_arg);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: CMD ISSUED");
++#endif
+ 	writel(rawcmd, &host->base->sdc_cmd);
+ 
+ 	ret = readl_poll_timeout(&host->base->msdc_int, status,
+@@ -588,7 +604,9 @@ static int msdc_start_command(struct msdc_host *host, struct mmc_cmd *cmd,
+ 
+ 	if (ret)
+ 		status = MSDC_INT_CMDTMO;
+-
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status(ret ? "MSDC: CMD TIMEOUT" : "MSDC: CMD RESPONSE");
++#endif
+ 	return msdc_cmd_done(host, status, cmd);
+ }
+ 
+@@ -864,7 +882,13 @@ static int msdc_ops_send_cmd(struct udevice *dev, struct mmc_cmd *cmd,
+ 	struct msdc_host *host = dev_get_priv(dev);
+ 	int cmd_ret, data_ret;
+ 
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: DRIVER ENTRY");
++#endif
+ 	cmd_ret = msdc_start_command(host, cmd, data);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: DRIVER RETURN");
++#endif
+ 	if (cmd_ret &&
+ 	    !(cmd_ret == -EIO &&
+ 	    (cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK ||
