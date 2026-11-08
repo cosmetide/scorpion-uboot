@@ -222,24 +222,18 @@ index 0000000..1111111 100644
  #ifdef CONFIG_TARGET_X670
  extern void x670_usb_status(const char *status);
 +extern void x670_boot_status(const char *status);
- #endif
- 
-@@ -38,6 +39,36 @@
- #endif
- 
-+#ifdef CONFIG_TARGET_X670
 +static int x670_try_sd_boot(void)
 +{
 +	int ret;
 +
-+	x670_boot_status("TEST 3: SELECT MMC 0");
-+	ret = run_command("mmc dev 0", 0);
++	x670_boot_status("TEST 3: SELECT MMC 1 (MSDC1)");
++	ret = run_command("mmc dev 1", 0);
 +	if (ret) {
 +		x670_boot_status("TEST 3 FAILED: MMC DEVICE");
 +		return ret;
 +	}
 +
-+	x670_boot_status("TEST 4: RESCAN SD");
++	x670_boot_status("TEST 4: RESCAN MMC 1");
 +	ret = run_command("mmc rescan", 0);
 +	if (ret) {
 +		x670_boot_status("TEST 4 FAILED: MMC RESCAN");
@@ -247,7 +241,7 @@ index 0000000..1111111 100644
 +	}
 +
 +	x670_boot_status("TEST 5: LOAD XNU SHIM");
-+	ret = run_command("fatload mmc 0:1 ${loadaddr} scorpion-boot.img", 0);
++	ret = run_command("fatload mmc 1:1 ${loadaddr} scorpion-boot.img", 0);
 +	if (ret) {
 +		x670_boot_status("TEST 5 FAILED: FAT LOAD");
 +		return ret;
@@ -259,8 +253,8 @@ index 0000000..1111111 100644
 +		x670_boot_status("TEST 6 FAILED: BOOTM");
 +	return ret;
 +}
-+#endif
-+
+ #endif
+ 
 @@ -55,6 +55,9 @@
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
