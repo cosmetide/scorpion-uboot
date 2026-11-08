@@ -46,7 +46,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0012-x670-usb-probe-trace.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0013-x670-register-musb-dm-gadget.patch"
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0014-x670-musb-ops-order.patch"
-          git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0015-x670-msdc1-sd-boot.patch"
+          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0015-x670-msdc1-sd-boot.patch"
 
       - name: Configure and build
         run: |
