@@ -51,7 +51,6 @@ index 0000000..1111111 100644
  	{ .compatible = "mediatek,mt8512-mmc", .data = (ulong)&mt8512_compat },
  	{ .compatible = "mediatek,mt8516-mmc", .data = (ulong)&mt8516_compat },
  	{ .compatible = "mediatek,mt8183-mmc", .data = (ulong)&mt8183_compat },
--	{ .compatible = "mediatek,mt6781-mmc", .data = (ulong)&mt8183_compat },
 +	{ .compatible = "mediatek,mt6781-mmc", .data = (ulong)&mt8516_compat },
  	{ .compatible = "mediatek,mt8189-mmc", .data = (ulong)&mt8189_compat },
  	{}
