@@ -2,16 +2,6 @@ diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
 index 2e565560..997b4383 100644
 --- a/drivers/mmc/mmc.c
 +++ b/drivers/mmc/mmc.c
-@@ -28,6 +28,9 @@
- #include <linux/printk.h>
- #include <div64.h>
- #include "mmc_private.h"
-+#ifdef CONFIG_TARGET_X670
-+extern void x670_boot_status(const char *status);
-+#endif
- 
- #define DEFAULT_CMD6_TIMEOUT_MS  500
- 
 @@ -3070,13 +3073,25 @@ int mmc_start_init(struct mmc *mmc)
  		}
  	}
