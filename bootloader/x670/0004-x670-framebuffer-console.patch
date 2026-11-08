@@ -70,9 +70,6 @@
 +	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
 +			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
 +	dsb();
-+	/* A full-frame scroll needs the panel's explicit refresh kick. */
-+	if (!x670_dirty_first && x670_dirty_last >= X670_FB_HEIGHT)
-+		refresh_panel();
 +	x670_log_dirty = false;
 +}
 +
@@ -96,34 +93,11 @@
 +
 +static void x670_fbcon_newline(void)
 +{
-+	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
-+	unsigned int y, x;
-+	const unsigned int line_height = 16 * X670_FBCON_SCALE;
-+
 +	x670_fbcon_col = 0;
-+	if (x670_fbcon_row + 1 < X670_FBCON_ROWS) {
-+		x670_fbcon_row++;
-+		x670_fbcon_clear_row(x670_fbcon_row);
-+		return;
-+	}
-+
-+	/* Scroll complete text lines instead of wrapping over old output. */
-+	for (y = 0; y < X670_FB_HEIGHT - line_height; y++) {
-+		volatile u32 *dst = fb + y * (X670_FB_STRIDE / sizeof(u32));
-+		volatile u32 *src = dst + line_height *
-+			(X670_FB_STRIDE / sizeof(u32));
-+
-+		for (x = 0; x < X670_FB_STRIDE / sizeof(u32); x++)
-+			dst[x] = src[x];
-+	}
-+	for (y = X670_FB_HEIGHT - line_height; y < X670_FB_HEIGHT; y++) {
-+		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32));
-+
-+		for (x = 0; x < X670_FB_STRIDE / sizeof(u32); x++)
-+			line[x] = X670_FBCON_BG;
-+	}
-+	x670_fbcon_row = X670_FBCON_ROWS - 1;
-+	x670_mark_dirty(0, X670_FB_HEIGHT);
++	x670_fbcon_row = (x670_fbcon_row + 1) % X670_FBCON_ROWS;
++	/* Match XNU: wrap rows and clear the next line for readable output. */
++	x670_fbcon_clear_row(x670_fbcon_row);
++	x670_fbcon_clear_row((x670_fbcon_row + 1) % X670_FBCON_ROWS);
 +}
 +
 +static void x670_render_char(char c)
