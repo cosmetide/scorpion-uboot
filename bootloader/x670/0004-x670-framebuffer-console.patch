@@ -24,7 +24,7 @@
  		      unsigned int scale, u32 color);
 -static void draw_text(unsigned int x, unsigned int y, const char *s,
 -		      unsigned int scale, u32 color);
- static void refresh_panel(void);
+-static void refresh_panel(void);
  static void fill_screen(u32 color);
 -
 -/* U-Boot requires a console provider even though this port has no UART yet. */
@@ -92,7 +92,6 @@
 +	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
 +			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
 +	dsb();
-+	refresh_panel();
 +	x670_log_dirty = false;
 +}
 +
@@ -320,7 +319,6 @@
 +		  X670_FBCON_SCALE, X670_FBCON_FG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
-+	refresh_panel();
 +
 +	/* Keep the live cursor synchronized while the user views older lines. */
 +	x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
@@ -379,7 +377,6 @@
 +			fill_screen(X670_FBCON_BG);
 +			flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +			dsb();
-+			refresh_panel();
 +		} else {
 +			x670_history_redraw();
 +		}
@@ -469,12 +466,10 @@
 +	fill_screen(X670_FBCON_TEST);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
-+	refresh_panel();
 +	mdelay(300);
 +	fill_screen(X670_FBCON_BG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
-+	refresh_panel();
 +	x670_display_ready = true;
 +	x670_console_write("X670 U-BOOT framebuffer console\n");
 +	while (x670_early_count) {
@@ -536,7 +531,8 @@
 -	}
 -}
 -
- static void refresh_panel(void)
+-static void refresh_panel(void)
++static void __maybe_unused refresh_panel(void)
  {
  	/* Same six writes that made XNU's X670 early framebuffer visible. */
 @@ -159,15 +304,6 @@
