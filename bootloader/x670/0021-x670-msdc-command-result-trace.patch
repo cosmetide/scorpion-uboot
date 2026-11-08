@@ -1,0 +1,44 @@
+diff --git a/drivers/mmc/mtk-sd.c b/drivers/mmc/mtk-sd.c
+index 60358cad..22222222 100644
+--- a/drivers/mmc/mtk-sd.c
++++ b/drivers/mmc/mtk-sd.c
+@@ -861,23 +861,31 @@ static int msdc_ops_send_cmd(struct udevice *dev, struct mmc_cmd *cmd,
+ 			     struct mmc_data *data)
+ {
+ 	struct msdc_host *host = dev_get_priv(dev);
+ 	int cmd_ret, data_ret;
+ 
+ #ifdef CONFIG_TARGET_X670
+ 	x670_boot_status("MSDC: DRIVER ENTRY");
+ #endif
+ 	cmd_ret = msdc_start_command(host, cmd, data);
+ #ifdef CONFIG_TARGET_X670
+ 	x670_boot_status("MSDC: DRIVER RETURN");
+ #endif
+ 	if (cmd_ret &&
+ 	    !(cmd_ret == -EIO &&
+ 	    (cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK ||
+ 	    cmd->cmdidx == MMC_CMD_SEND_TUNING_BLOCK_HS200)))
++	{
++#ifdef CONFIG_TARGET_X670
++		x670_boot_status("MSDC: COMMAND ERROR RETURN");
++#endif
+ 		return cmd_ret;
++	}
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: COMMAND RESULT OK");
++#endif
+ 
+ 	if (data) {
+ 		data_ret = msdc_start_data(host, data);
+ 		if (cmd_ret)
+ 			return cmd_ret;
+ 		else
+ 			return data_ret;
+ 	}
+ 
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MSDC: COMMAND EXIT");
++#endif
+ 	return 0;
+ }
