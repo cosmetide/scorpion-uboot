@@ -50,6 +50,7 @@ jobs:
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0016-x670-mmc-core-screen-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0017-x670-mmc-start-screen-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0018-x670-mmc-op-command-trace.patch"
+          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0019-x670-mmc-power-cycle-trace.patch"
 
       - name: Configure and build
         run: |
