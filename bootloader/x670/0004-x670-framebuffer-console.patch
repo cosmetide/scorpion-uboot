@@ -409,6 +409,14 @@
 +		return;
 +	}
 +	x670_history_char(c);
++	if (x670_display_off)
++		return;
++	if (!x670_history_back)
++		x670_render_char(c);
++	else {
++		x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
++		x670_fbcon_col = x670_history_len;
++	}
 +}
 +
 +
@@ -446,9 +454,9 @@
 +static void x670_console_write(const char *s)
 +{
 +	while (*s)
-+		x670_history_char(*s++);
-+	if (!x670_display_off)
-+		x670_history_redraw();
++		x670_console_char(*s++);
++	x670_draw_footer();
++	x670_flush_console();
 +}
 +
 +static void x670_fbcon_init(void)
@@ -462,7 +470,7 @@
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
 +	refresh_panel();
-+	mdelay(100);
++	mdelay(300);
 +	fill_screen(X670_FBCON_BG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
