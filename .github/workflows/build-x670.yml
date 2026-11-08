@@ -51,8 +51,6 @@ jobs:
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0017-x670-mmc-start-screen-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0018-x670-mmc-op-command-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0019-x670-mmc-power-cycle-trace.patch"
-          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0020-x670-msdc-command-screen-trace.patch"
-          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0021-x670-msdc-command-result-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0022-x670-bypass-cmd0-settle.patch"
 
       - name: Configure and build

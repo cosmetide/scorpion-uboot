@@ -39,6 +39,7 @@
 +#define X670_LOG_BUFFER_SIZE 2048
 +#define X670_FBCON_BG 0xff000000U
 +#define X670_FBCON_FG 0xffffffffU
++#define X670_FBCON_TEST 0xffff0000U
 +
 +static char x670_early_log[X670_LOG_BUFFER_SIZE];
 +static unsigned int x670_early_head;
@@ -313,6 +314,10 @@
 +		draw_char(col * 8 * X670_FBCON_SCALE,
 +			  row * 16 * X670_FBCON_SCALE,
 +			  footer[col], X670_FBCON_SCALE, X670_FBCON_FG);
++	draw_char((X670_FBCON_COLS - 1) * 8 * X670_FBCON_SCALE,
++		  row * 16 * X670_FBCON_SCALE,
++		  x670_spinner[(get_timer(0) / 250) & 3],
++		  X670_FBCON_SCALE, X670_FBCON_FG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
 +	refresh_panel();
@@ -404,14 +409,6 @@
 +		return;
 +	}
 +	x670_history_char(c);
-+	if (x670_display_off)
-+		return;
-+	if (!x670_history_back)
-+		x670_render_char(c);
-+	else {
-+		x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
-+		x670_fbcon_col = x670_history_len;
-+	}
 +}
 +
 +
@@ -449,9 +446,9 @@
 +static void x670_console_write(const char *s)
 +{
 +	while (*s)
-+		x670_console_char(*s++);
-+	x670_draw_footer();
-+	x670_flush_console();
++		x670_history_char(*s++);
++	if (!x670_display_off)
++		x670_history_redraw();
 +}
 +
 +static void x670_fbcon_init(void)
@@ -461,9 +458,15 @@
 +	x670_fbcon_col = 0;
 +	x670_fbcon_row = 0;
 +	x670_log_dirty = false;
++	fill_screen(X670_FBCON_TEST);
++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++	dsb();
++	refresh_panel();
++	mdelay(100);
 +	fill_screen(X670_FBCON_BG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
++	refresh_panel();
 +	x670_display_ready = true;
 +	x670_console_write("X670 U-BOOT framebuffer console\n");
 +	while (x670_early_count) {
@@ -471,11 +474,7 @@
 +		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
 +		x670_early_count--;
 +	}
-+	x670_draw_footer();
-+	x670_flush_console();
-+	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
-+	dsb();
-+	refresh_panel();
++	x670_history_redraw();
 +}
 +
 +/* Match XNU's fbcon, but do not touch BSS before U-Boot relocation. */
@@ -486,13 +485,11 @@
 -static void x670_serial_puts(const char *s) { (void)s; }
 +static void x670_serial_putc(const char c)
 +{
-+	if (gd->flags & GD_FLG_RELOC)
-+		x670_console_char(c);
++	(void)c;
 +}
 +static void x670_serial_puts(const char *s)
 +{
-+	if (gd->flags & GD_FLG_RELOC)
-+		x670_console_write(s);
++	(void)s;
 +}
  
  static struct serial_device x670_serial = {
@@ -513,7 +510,6 @@
 -	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 -	dsb();
 -	refresh_panel();
-+	x670_console_write("USB: ");
 +	x670_console_write(status);
 +	x670_console_write("\n");
  }
