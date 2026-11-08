@@ -1,0 +1,74 @@
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+index 2e565560..7c469f4e 100644
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -2959,7 +2959,13 @@ int mmc_get_op_cond(struct mmc *mmc, bool quiet)
+ 	if (mmc->has_init)
+ 		return 0;
+ 
+-	err = mmc_power_init(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: POWER INIT");
++#endif
++		err = mmc_power_init(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: POWER INIT DONE");
++#endif
+ 	if (err)
+ 		return err;
+ 
+@@ -2989,7 +2995,13 @@ int mmc_get_op_cond(struct mmc *mmc, bool quiet)
+ 	 * Re-initialization is needed to clear old configuration for
+ 	 * mmc rescan.
+ 	 */
+-	err = mmc_reinit(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: HOST REINIT");
++#endif
++		err = mmc_reinit(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: HOST READY");
++#endif
+ #else
+ 	/* made sure it's not NULL earlier */
+ 	err = mmc->cfg->ops->init(mmc);
+@@ -3004,7 +3016,13 @@ retry:
+ 	mmc_send_init_stream(mmc);
+ 
+ 	/* Reset the Card */
+-	err = mmc_go_idle(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: CMD0 SEND");
++#endif
++		err = mmc_go_idle(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: CMD0 DONE");
++#endif
+ 
+ 	if (err)
+ 		return err;
+@@ -3013,10 +3031,22 @@ retry:
+ 	mmc_get_blk_desc(mmc)->hwpart = 0;
+ 
+ 	/* Test for SD version 2 */
+-	err = mmc_send_if_cond(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: CMD8 SEND");
++#endif
++		err = mmc_send_if_cond(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: CMD8 DONE");
++#endif
+ 
+ 	/* Now try to get the SD card's operating condition */
+-	err = sd_send_op_cond(mmc, uhs_en);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: ACMD41 SEND");
++#endif
++		err = sd_send_op_cond(mmc, uhs_en);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC OP: ACMD41 DONE");
++#endif
+ 	if (err && uhs_en) {
+ 		uhs_en = false;
+ 		mmc_power_cycle(mmc);
