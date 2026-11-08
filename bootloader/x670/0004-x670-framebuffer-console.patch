@@ -70,6 +70,9 @@
 +	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
 +			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
 +	dsb();
++	/* A full-frame scroll needs the panel's explicit refresh kick. */
++	if (!x670_dirty_first && x670_dirty_last >= X670_FB_HEIGHT)
++		refresh_panel();
 +	x670_log_dirty = false;
 +}
 +
