@@ -64,6 +64,7 @@ index 0000000..1111111 100644
 -CONFIG_BOOTCOMMAND="fastboot usb 0"
 +CONFIG_BOOTCOMMAND="echo SD BOOT PATH RETURNED TO U-BOOT CLI"
  CONFIG_BLK=y
++CONFIG_EFI_PARTITION=y
 +CONFIG_MMC=y
 +CONFIG_MMC_MTK=y
 +CONFIG_CMD_MMC=y
@@ -257,7 +258,7 @@ index 0000000..1111111 100644
 +			x670_boot_status("SD: RAW BLOCK READ FAILED");
 +		else {
 +			x670_boot_status("SD: RAW BLOCK READ OK; SECTOR DATA:");
-+			run_command("md.b ${loadaddr} 0x0 0x40", 0);
++			run_command("md.b ${loadaddr} 0x40", 0);
 +		}
 +		x670_boot_status("SD: FAT FILESYSTEM INFO");
 +		if (run_command("fatinfo mmc 1:1", 0))
