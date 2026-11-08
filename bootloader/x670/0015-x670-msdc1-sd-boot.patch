@@ -184,6 +184,9 @@ index 0000000..1111111 100644
 +	/* MSDC1 is pins 85-90, routed through IOCFG_LB on MT6781. */
 +	value = readl(X670_IOCFG_LB + 0x10);
 +	writel(value | 0x3e, X670_IOCFG_LB + 0x10); /* input enable, pins 86-90 */
++	/* MTK PUPD: 0 selects pull-up; initialize all MSDC1 pins. */
++	value = readl(X670_IOCFG_LB + 0x30);
++	writel(value & ~0x3f, X670_IOCFG_LB + 0x30);
 +	value = readl(X670_IOCFG_LB + 0x40);
 +	writel(value | 0x3f, X670_IOCFG_LB + 0x40); /* pull-up */
 +	value = readl(X670_IOCFG_LB + 0x50);

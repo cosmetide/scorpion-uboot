@@ -48,7 +48,14 @@ index 901a66bb..60358cad 100644
  		status = MSDC_INT_CMDTMO;
 -
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status(ret ? "MSDC: CMD TIMEOUT" : "MSDC: CMD RESPONSE");
++	if (ret || (status & MSDC_INT_CMDTMO))
++		x670_boot_status("MSDC: CMD TIMEOUT");
++	else if (status & MSDC_INT_RSPCRCERR)
++		x670_boot_status("MSDC: RESPONSE CRC ERROR");
++	else if (status & MSDC_INT_CMDRDY)
++		x670_boot_status("MSDC: CMD READY");
++	else
++		x670_boot_status("MSDC: OTHER INTERRUPT");
 +#endif
  	return msdc_cmd_done(host, status, cmd);
  }
