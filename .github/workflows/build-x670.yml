@@ -48,6 +48,7 @@ jobs:
           git -C u-boot apply "$GITHUB_WORKSPACE/bootloader/x670/0014-x670-musb-ops-order.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0015-x670-msdc1-sd-boot.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0016-x670-mmc-core-screen-trace.patch"
+          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0017-x670-mmc-start-screen-trace.patch"
 
       - name: Configure and build
         run: |

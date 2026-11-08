@@ -1,0 +1,55 @@
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+index 2e565560..997b4383 100644
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -28,6 +28,9 @@
+ #include <linux/printk.h>
+ #include <div64.h>
+ #include "mmc_private.h"
++#ifdef CONFIG_TARGET_X670
++extern void x670_boot_status(const char *status);
++#endif
+ 
+ #define DEFAULT_CMD6_TIMEOUT_MS  500
+ 
+@@ -3070,13 +3073,25 @@ int mmc_start_init(struct mmc *mmc)
+ 		}
+ 	}
+ #if CONFIG_IS_ENABLED(DM_MMC)
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC START: HOST PROBE");
++#endif
+ 	mmc_deferred_probe(mmc);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC START: HOST READY");
++#endif
++#endif
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC START: CARD DETECT");
+ #endif
+ #if !defined(CONFIG_MMC_BROKEN_CD)
+ 	no_card = mmc_getcd(mmc) == 0;
+ #else
+ 	no_card = 0;
+ #endif
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status(no_card ? "MMC START: NO CARD" : "MMC START: CARD PRESENT");
++#endif
+ #if !CONFIG_IS_ENABLED(DM_MMC)
+ 	/* we pretend there's no card when init is NULL */
+ 	no_card = no_card || (mmc->cfg->ops->init == NULL);
+@@ -3089,7 +3104,14 @@ int mmc_start_init(struct mmc *mmc)
+ 		return -ENOMEDIUM;
+ 	}
+ 
++
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC START: SEND OP COND");
++#endif
+ 	err = mmc_get_op_cond(mmc, false);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC START: OP COND DONE");
++#endif
+ 
+ 	if (!err)
+ 		mmc->init_in_progress = 1;
