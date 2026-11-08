@@ -245,6 +245,8 @@ index 0000000..1111111 100644
 +	if (!ret) {
 +		x670_boot_status("TEST 5: LOAD XNU SHIM");
 +		ret = run_command("fatload mmc 1:1 ${loadaddr} scorpion-boot.img", 0);
++		if (!ret)
++			x670_boot_status("XNU IMAGE LOADED; IOS ROOT IMAGE REMAINS ON SD");
 +	}
 +	if (!ret) {
 +		x670_boot_status("TEST 6: HANDOFF TO XNU");
