@@ -47,6 +47,7 @@
 +static unsigned int x670_dirty_last;
 +static bool x670_log_dirty;
 +static bool x670_display_ready;
++static unsigned int x670_ansi_state;
 +
 +static void x670_mark_dirty(unsigned int first, unsigned int last)
 +{
@@ -128,8 +129,24 @@
 +	unsigned int x0, y0;
 +	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
 +
++	/* Ignore terminal control sequences emitted by U-Boot's console. */
++	if (x670_ansi_state == 1) {
++		x670_ansi_state = (c == '[') ? 2 : 0;
++		return;
++	}
++	if (x670_ansi_state == 2) {
++		if (c >= 0x40 && c <= 0x7e)
++			x670_ansi_state = 0;
++		return;
++	}
++	if (c == '\033') {
++		x670_ansi_state = 1;
++		return;
++	}
 +	if (c == '\r') {
++		x670_fbcon_clear_row(x670_fbcon_row);
 +		x670_fbcon_col = 0;
++		x670_flush_console();
 +		return;
 +	}
 +	if (c == '\n') {
@@ -137,8 +154,22 @@
 +		x670_flush_console();
 +		return;
 +	}
++	if (c == '\t') {
++		unsigned int spaces = 8 - (x670_fbcon_col & 7);
++		while (spaces--)
++			x670_render_char(' ');
++		return;
++	}
++	if (c == '\b') {
++		if (x670_fbcon_col) {
++			x670_fbcon_col--;
++			c = ' ';
++		} else {
++			return;
++		}
++	}
 +	if (c < 0x20 || c > 0x7e)
-+		c = '.';
++		return;
 +	if (x670_fbcon_col >= X670_FBCON_COLS)
 +		x670_fbcon_newline();
 +	x0 = x670_fbcon_col * 8 * X670_FBCON_SCALE;
