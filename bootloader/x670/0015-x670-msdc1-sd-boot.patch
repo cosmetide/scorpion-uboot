@@ -281,6 +281,11 @@ index 0000000..1111111 100644
 +				gpt_ret = run_command("gpt guid mmc 1", 0);
 +			}
 +		}
++		x670_boot_status("SD: GPT HEADER READBACK LBA1");
++		if (!run_command("mmc read ${loadaddr} 1 1", 0))
++			run_command("md.b ${loadaddr} 0x40", 0);
++		x670_boot_status("SD: GPT BASIC VERIFY");
++		run_command("gpt verify mmc 1", 0);
 +		if (run_command("fatinfo mmc 1:1", 0))
 +			x670_boot_status("SD: FATINFO FAILED");
 +	}
