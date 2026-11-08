@@ -231,7 +231,7 @@ index 0000000..1111111 100644
 +	int ret;
 +#endif
  
-@@ -55,6 +55,9 @@
+@@ -55,6 +55,21 @@
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
  #ifdef CONFIG_TARGET_X670

@@ -9,9 +9,7 @@ diff --git a/common/main.c b/common/main.c
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
 +#ifdef CONFIG_TARGET_X670
-+	x670_usb_status("USB: FASTBOOT ENTRY");
-+	cli_simple_run_command("fastboot usb 0", 0);
-+	x670_usb_status("USB: FASTBOOT EXITED");
++	x670_usb_status("TRACE: USB FASTBOOT DISABLED FOR SD BOOT");
 +#endif
 +
  	if (IS_ENABLED(CONFIG_VERSION_VARIABLE))
