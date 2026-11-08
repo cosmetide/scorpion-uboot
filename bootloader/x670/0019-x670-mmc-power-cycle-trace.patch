@@ -29,7 +29,9 @@ index 2e565560..001f940c 100644
 @@ -2941,7 +2953,13 @@ static int mmc_power_cycle(struct mmc *mmc)
  	 * Let's wait for 2ms to be on the safer side.
  	 */
++#ifndef CONFIG_TARGET_X670
  	udelay(2000);
++#endif
 +#ifdef CONFIG_TARGET_X670
 +	x670_boot_status("MMC PWR: POWER ON");
 +#endif
