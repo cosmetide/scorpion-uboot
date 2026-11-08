@@ -239,17 +239,17 @@ index 0000000..1111111 100644
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
  #ifdef CONFIG_TARGET_X670
-+	x670_boot_status("SD: SELECT MMC1");
-+	ret = run_command("mmc dev 1", 0);
++	x670_boot_status("SD: SELECT MMC0 (MSDC1)");
++	ret = run_command("mmc dev 0", 0);
 +	if (!ret)
-+		x670_boot_status("SD: MMC1 SELECTED");
++		x670_boot_status("SD: MMC0 SELECTED (MSDC1)");
 +	if (!ret) {
-+		x670_boot_status("TEST 4: RESCAN MMC 1");
++		x670_boot_status("TEST 4: RESCAN MMC0");
 +		ret = run_command("mmc rescan", 0);
 +	}
 +	if (!ret) {
 +		x670_boot_status("TEST 5: LOAD XNU SHIM");
-+		ret = run_command("fatload mmc 1:1 ${loadaddr} scorpion-boot.img", 0);
++		ret = run_command("fatload mmc 0:1 ${loadaddr} scorpion-boot.img", 0);
 +		if (!ret)
 +			x670_boot_status("XNU IMAGE LOADED; IOS ROOT IMAGE REMAINS ON SD");
 +	}

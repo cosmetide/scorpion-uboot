@@ -31,6 +31,7 @@
 +static void x670_console_char(char c);
 +static void x670_console_write(const char *s);
 +static void x670_fbcon_init(void);
++static void x670_draw_footer(void);
 +
 +#define X670_FBCON_SCALE 2
 +#define X670_FBCON_ROWS (X670_FB_HEIGHT / (16 * X670_FBCON_SCALE))
@@ -48,12 +49,14 @@
 +static unsigned int x670_dirty_last;
 +static bool x670_log_dirty;
 +static bool x670_display_ready;
++static bool x670_display_off;
 +static unsigned int x670_ansi_state;
 +
 +#define X670_HISTORY_LINES 256
 +#define X670_HISTORY_VISIBLE (X670_FBCON_ROWS - 1)
 +#define X670_KPD_MEM1 0x10010004UL
 +#define X670_PMIC_TOPSTATUS 0x0028
++static const char x670_spinner[4] = { '|', '/', '-', '\\' };
 +
 +static char x670_history[X670_HISTORY_LINES][X670_FBCON_COLS + 1];
 +static char x670_history_line[X670_FBCON_COLS + 1];
@@ -88,6 +91,7 @@
 +	flush_dcache_range(X670_FB_BASE + x670_dirty_first * X670_FB_STRIDE,
 +			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
 +	dsb();
++	refresh_panel();
 +	x670_log_dirty = false;
 +}
 +
@@ -323,13 +327,15 @@
 +	static unsigned int last_poll;
 +	static unsigned int next_up_repeat;
 +	static unsigned int next_down_repeat;
++	static unsigned int last_spinner_tick;
 +	static bool was_up;
 +	static bool was_down;
++	static bool was_power;
 +	static bool keys_initialized;
 +	unsigned int now = get_timer(0);
 +	unsigned int kpd, max_back;
 +	u16 topstatus = 0;
-+	bool up, down, moved = false;
++	bool up, down, power, moved = false;
 +
 +	if (!x670_display_ready || now - last_poll < 50)
 +		return;
@@ -338,9 +344,12 @@
 +	down = !(kpd & BIT(0));
 +	up = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
 +		!(topstatus & BIT(3));
++	power = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++		!(topstatus & BIT(1));
 +	if (!keys_initialized) {
 +		was_up = up;
 +		was_down = down;
++		was_power = power;
 +		keys_initialized = true;
 +		return;
 +	}
@@ -359,10 +368,27 @@
 +		}
 +		next_down_repeat = now + (was_down ? 140 : 350);
 +	}
++	if (power && !was_power) {
++		x670_display_off = !x670_display_off;
++		if (x670_display_off) {
++			fill_screen(X670_FBCON_BG);
++			flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++			dsb();
++			refresh_panel();
++		} else {
++			x670_history_redraw();
++		}
++	}
 +	was_up = up;
 +	was_down = down;
-+	if (moved)
++	was_power = power;
++	if (moved && !x670_display_off)
 +		x670_history_redraw();
++	if (!x670_display_off && now / 250 != last_spinner_tick) {
++		last_spinner_tick = now / 250;
++		x670_draw_footer();
++		x670_flush_console();
++	}
 +}
 +static void x670_console_char(char c)
 +{
@@ -378,10 +404,12 @@
 +		return;
 +	}
 +	x670_history_char(c);
++	if (x670_display_off)
++		return;
 +	if (!x670_history_back)
 +		x670_render_char(c);
 +	else {
-+		x670_fbcon_row = x670_history_total % X670_FBCON_ROWS;
++		x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
 +		x670_fbcon_col = x670_history_len;
 +	}
 +}
@@ -397,6 +425,8 @@
 +	unsigned int x, y, col;
 +	volatile u32 *fb = (volatile u32 *)X670_FB_BASE;
 +
++	if (x670_display_off)
++		return;
 +	for (y = y0; y < y0 + 16 * X670_FBCON_SCALE; y++) {
 +		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32));
 +		for (x = 0; x < X670_FB_WIDTH; x++)
@@ -405,6 +435,15 @@
 +	for (col = 0; text[col] && col < X670_FBCON_COLS; col++)
 +		draw_char(col * 8 * X670_FBCON_SCALE, y0, text[col],
 +			  X670_FBCON_SCALE, X670_FBCON_FG);
++	for (y = y0; y < y0 + 16 * X670_FBCON_SCALE; y++) {
++		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32)) +
++			(X670_FBCON_COLS - 1) * 8 * X670_FBCON_SCALE;
++		for (x = 0; x < 8 * X670_FBCON_SCALE; x++)
++			line[x] = X670_FBCON_BG;
++	}
++	draw_char((X670_FBCON_COLS - 1) * 8 * X670_FBCON_SCALE, y0,
++		  x670_spinner[(get_timer(0) / 250) & 3],
++		  X670_FBCON_SCALE, X670_FBCON_FG);
 +	x670_mark_dirty(y0, y0 + 16 * X670_FBCON_SCALE);
 +}
 +static void x670_console_write(const char *s)
@@ -413,7 +452,6 @@
 +		x670_console_char(*s++);
 +	x670_draw_footer();
 +	x670_flush_console();
-+	x670_console_poll();
 +}
 +
 +static void x670_fbcon_init(void)
