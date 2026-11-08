@@ -252,8 +252,20 @@ index 0000000..1111111 100644
 +			x670_boot_status("SD: RESCAN FAILED");
 +	}
 +	if (!ret) {
++		x670_boot_status("SD: PARTITION TABLE");
++		ret = run_command("mmc part", 0);
++		if (ret)
++			x670_boot_status("SD: PARTITION LIST FAILED");
++	}
++	if (!ret) {
++		x670_boot_status("SD: FAT ROOT DIRECTORY");
++		ret = run_command("fatls mmc 1:1 /", 0);
++		if (ret)
++			x670_boot_status("SD: FAT ROOT LIST FAILED");
++	}
++	if (!ret) {
 +		x670_boot_status("TEST 5: LOAD XNU SHIM FROM FAT");
-+		ret = run_command("fatload mmc 1:1 ${loadaddr} scorpion-boot.img", 0);
++		ret = run_command("fatload mmc 1:1 ${loadaddr} SCORPI~1.IMG", 0);
 +		if (!ret)
 +			x670_boot_status("XNU SHIM LOADED TO RAM; IOS ROOT STAYS ON SD");
 +		else

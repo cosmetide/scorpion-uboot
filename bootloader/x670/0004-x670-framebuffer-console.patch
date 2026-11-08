@@ -513,7 +513,12 @@
 +/* Match XNU's fbcon, but do not touch BSS before U-Boot relocation. */
  static int x670_serial_start(void) { return 0; }
  static int x670_serial_getc(void) { return -1; }
- static int x670_serial_tstc(void) { return 0; }
+-static int x670_serial_tstc(void) { return 0; }
++static int x670_serial_tstc(void)
++{
++	x670_console_poll();
++	return 0;
++}
 -static void x670_serial_putc(const char c) { (void)c; }
 -static void x670_serial_puts(const char *s) { (void)s; }
 +static void x670_serial_putc(const char c)
