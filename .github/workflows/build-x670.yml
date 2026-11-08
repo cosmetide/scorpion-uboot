@@ -66,6 +66,7 @@ jobs:
           grep -q "^CONFIG_CMD_FAT=y$" u-boot/.config
           grep -q "^CONFIG_CMD_GPT=y$" u-boot/.config
           grep -q "^CONFIG_EFI_PARTITION=y$" u-boot/.config
+          grep -q "^CONFIG_PARTITION_TYPE_GUID=y$" u-boot/.config
           grep -q "^CONFIG_ANDROID_BOOT_IMAGE=y$" u-boot/.config
           make -C u-boot ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" u-boot.bin
           aarch64-linux-gnu-readelf -h u-boot/u-boot | grep -E 'Machine:.*AArch64'
