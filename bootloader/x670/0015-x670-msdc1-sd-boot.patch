@@ -239,26 +239,32 @@ index 0000000..1111111 100644
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
  #ifdef CONFIG_TARGET_X670
-+	x670_boot_status("SD: SELECT MMC0 (MSDC1)");
-+	ret = run_command("mmc dev 0", 0);
++	x670_boot_status("SD: SELECT MMC1 (MSDC1)");
++	ret = run_command("mmc dev 1", 0);
 +	if (!ret)
-+		x670_boot_status("SD: MMC0 SELECTED (MSDC1)");
++		x670_boot_status("SD: MMC1 SELECTED (MSDC1)");
++	else
++		x670_boot_status("SD: MMC1 SELECT FAILED");
 +	if (!ret) {
-+		x670_boot_status("TEST 4: RESCAN MMC0");
++		x670_boot_status("TEST 4: RESCAN MMC1");
 +		ret = run_command("mmc rescan", 0);
++		if (ret)
++			x670_boot_status("SD: RESCAN FAILED");
 +	}
 +	if (!ret) {
-+		x670_boot_status("TEST 5: LOAD XNU SHIM");
-+		ret = run_command("fatload mmc 0:1 ${loadaddr} scorpion-boot.img", 0);
++		x670_boot_status("TEST 5: LOAD XNU SHIM FROM FAT");
++		ret = run_command("fatload mmc 1:1 ${loadaddr} scorpion-boot.img", 0);
 +		if (!ret)
-+			x670_boot_status("XNU IMAGE LOADED; IOS ROOT IMAGE REMAINS ON SD");
++			x670_boot_status("XNU SHIM LOADED TO RAM; IOS ROOT STAYS ON SD");
++		else
++			x670_boot_status("SD: XNU SHIM FILE LOAD FAILED");
 +	}
 +	if (!ret) {
-+		x670_boot_status("TEST 6: HANDOFF TO XNU");
++		x670_boot_status("TEST 6: START XNU SHIM");
 +		ret = run_command("bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}", 0);
 +	}
 +	if (ret)
-+		x670_boot_status("TEST 7: SD BOOT FAILED - CHECK ABOVE");
++		x670_boot_status("SD BOOT STOPPED - NO XNU HANDOFF");
 +	else
 +		x670_boot_status("TEST 7: BOOTM RETURNED");
  	x670_usb_status("USB: FASTBOOT ENTRY");
