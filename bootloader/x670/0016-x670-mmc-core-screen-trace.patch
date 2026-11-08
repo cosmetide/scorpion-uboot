@@ -15,6 +15,9 @@ index 2e565560..1fd1b037 100644
 @@ -3142,11 +3145,25 @@ int mmc_init(struct mmc *mmc)
  
  	start = get_timer(0);
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC CORE: START INIT");
++#endif
  
 -	if (!mmc->init_in_progress)
 +#ifdef CONFIG_TARGET_X670

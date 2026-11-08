@@ -224,6 +224,11 @@
  
  void x670_usb_status(const char *status)
  {
++#ifdef CONFIG_TARGET_X670
++	if (status[0] == 'T' && status[1] == 'R' && status[2] == 'A' &&
++	    status[3] == 'C' && status[4] == 'E' && status[5] == ':')
++		return;
++#endif
 -	fill_screen(BG);
 -	draw_text(48, 72, "X670 USB DIAGNOSTIC", 3, FG);
 -	draw_text(48, 156, "MT6781 MUSB / TPHY", 2, ACCENT);
