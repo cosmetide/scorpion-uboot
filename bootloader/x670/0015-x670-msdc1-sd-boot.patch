@@ -116,7 +116,7 @@ index 0000000..1111111 100644
 +#define X670_PMIC_CMD        0xc20
 +#define X670_PMIC_VLDCLR     0xc28
 +#define X670_GPIO_BASE       0x10005000UL
-+#define X670_IOCFG_BL        0x10002600UL
++#define X670_IOCFG_LB        0x10002400UL
 +#define X670_TOPCKGEN        0x10000000UL
 +#define X670_INFRACFG_AO     0x10001000UL
 +
@@ -165,7 +165,6 @@ index 0000000..1111111 100644
 +
 +static int x670_sd_prepare(void)
 +{
-+	unsigned int pin;
 +	u32 value;
 +	int ret;
 +	ret = x670_pwrap_update(0x1e4c, 0x0fff, 0x0b00);
@@ -182,12 +181,15 @@ index 0000000..1111111 100644
 +	writel((value & ~0xfff00000U) | 0x11100000U, X670_GPIO_BASE + 0x3a0);
 +	value = readl(X670_GPIO_BASE + 0x3b0);
 +	writel((value & ~0x00000fffU) | 0x00000111U, X670_GPIO_BASE + 0x3b0);
-+	for (pin = 0; pin < 6; pin++) {
-+		ulong ies = X670_IOCFG_BL + 0x10 + pin * 0x10;
-+		ulong smt = X670_IOCFG_BL + 0x80 + pin * 0x10;
-+		writel(readl(ies) | 1, ies);
-+		writel(readl(smt) | 1, smt);
-+	}
++	/* MSDC1 is pins 85-90, routed through IOCFG_LB on MT6781. */
++	value = readl(X670_IOCFG_LB + 0x10);
++	writel(value | 0x3f, X670_IOCFG_LB + 0x10); /* input enable */
++	value = readl(X670_IOCFG_LB + 0x80);
++	writel(value | 0x3f, X670_IOCFG_LB + 0x80); /* Schmitt trigger */
++	value = readl(X670_IOCFG_LB + 0x40);
++	writel(value | 0x3f, X670_IOCFG_LB + 0x40); /* pull-up */
++	value = readl(X670_IOCFG_LB + 0x50);
++	writel(value & ~0x3f, X670_IOCFG_LB + 0x50); /* clear pull-down */
 +	writel(7U << 16, X670_TOPCKGEN + 0x78);
 +	writel(0, X670_TOPCKGEN + 0x74);
 +	writel(1U << 14, X670_TOPCKGEN + 0x04);
