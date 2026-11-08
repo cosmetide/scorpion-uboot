@@ -7,15 +7,12 @@ index 2e565560..997b4383 100644
  	}
  #if CONFIG_IS_ENABLED(DM_MMC)
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC START: HOST PROBE");
 +#endif
  	mmc_deferred_probe(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC START: HOST READY");
 +#endif
 +#endif
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC START: CARD DETECT");
  #endif
  #if !defined(CONFIG_MMC_BROKEN_CD)
  	no_card = mmc_getcd(mmc) == 0;
@@ -23,7 +20,6 @@ index 2e565560..997b4383 100644
  	no_card = 0;
  #endif
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status(no_card ? "MMC START: NO CARD" : "MMC START: CARD PRESENT");
 +#endif
  #if !CONFIG_IS_ENABLED(DM_MMC)
  	/* we pretend there's no card when init is NULL */
@@ -34,11 +30,9 @@ index 2e565560..997b4383 100644
  
 +
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC START: SEND OP COND");
 +#endif
  	err = mmc_get_op_cond(mmc, false);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC START: OP COND DONE");
 +#endif
  
  	if (!err)

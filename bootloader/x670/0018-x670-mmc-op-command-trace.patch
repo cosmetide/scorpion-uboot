@@ -8,11 +8,9 @@ index 2e565560..7c469f4e 100644
  
 -	err = mmc_power_init(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC OP: POWER INIT");
 +#endif
 +		err = mmc_power_init(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC OP: POWER INIT DONE");
 +#endif
  	if (err)
  		return err;
@@ -23,11 +21,9 @@ index 2e565560..7c469f4e 100644
  	 */
 -	err = mmc_reinit(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC OP: HOST REINIT");
 +#endif
 +		err = mmc_reinit(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC OP: HOST READY");
 +#endif
  #else
  	/* made sure it's not NULL earlier */

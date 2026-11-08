@@ -209,11 +209,8 @@ index 0000000..1111111 100644
  	x670_fbcon_init();
 -	return 0;
 -}
-+	x670_boot_status("TEST 1: SD POWER/PIN INIT");
 +	if (x670_sd_prepare())
 +		x670_boot_status("TEST 1: SD INIT FAILED");
-+	else
-+		x670_boot_status("TEST 1: SD INIT OK");
 +	return 0;
 +}
 diff --git a/common/main.c b/common/main.c
@@ -235,8 +232,6 @@ index 0000000..1111111 100644
  	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
  
  #ifdef CONFIG_TARGET_X670
-+	x670_boot_status("TEST 2: START SD AUTOBOOT");
-+	x670_boot_status("TEST 3: SELECT MMC 1 (MSDC1)");
 +	ret = run_command("mmc dev 1", 0);
 +	if (!ret) {
 +		x670_boot_status("TEST 4: RESCAN MMC 1");
@@ -254,7 +249,6 @@ index 0000000..1111111 100644
 +	}
 +	if (ret)
 +		x670_boot_status("TEST 7: SD BOOT FAILED - CHECK ABOVE");
-+	else
 +		x670_boot_status("TEST 7: BOOTM RETURNED");
  	x670_usb_status("USB: FASTBOOT ENTRY");
  	cli_simple_run_command("fastboot usb 0", 0);

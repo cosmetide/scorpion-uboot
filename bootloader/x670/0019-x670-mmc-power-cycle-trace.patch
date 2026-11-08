@@ -7,21 +7,17 @@ index 2e565560..001f940c 100644
  	int ret;
  
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: POWER OFF");
 +#endif
  	ret = mmc_power_off(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: POWER OFF DONE");
 +#endif
  	if (ret)
  		return ret;
  
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: HOST CYCLE");
 +#endif
  	ret = mmc_host_power_cycle(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: HOST CYCLE DONE");
 +#endif
  	if (ret)
  		return ret;
@@ -31,11 +27,9 @@ index 2e565560..001f940c 100644
  	 */
  	udelay(2000);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: POWER ON");
 +#endif
  	ret = mmc_power_on(mmc);
 +#ifdef CONFIG_TARGET_X670
-+	x670_boot_status("MMC PWR: POWER ON DONE");
 +#endif
  
  	/*
