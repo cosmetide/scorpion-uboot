@@ -523,11 +523,18 @@
 -static void x670_serial_puts(const char *s) { (void)s; }
 +static void x670_serial_putc(const char c)
 +{
-+	(void)c;
++	if (!(gd->flags & GD_FLG_RELOC))
++		return;
++	x670_console_char(c);
++	if (c == '\n') {
++		x670_draw_footer();
++		x670_flush_console();
++	}
 +}
 +static void x670_serial_puts(const char *s)
 +{
-+	(void)s;
++	if (gd->flags & GD_FLG_RELOC)
++		x670_console_write(s);
 +}
  
  static struct serial_device x670_serial = {
