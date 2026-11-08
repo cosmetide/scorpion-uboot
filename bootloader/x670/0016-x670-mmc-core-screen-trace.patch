@@ -1,0 +1,42 @@
+diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
+index 2e565560..1fd1b037 100644
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -28,6 +28,9 @@
+ #include <linux/printk.h>
+ #include <div64.h>
+ #include "mmc_private.h"
++#ifdef CONFIG_TARGET_X670
++extern void x670_boot_status(const char *status);
++#endif
+ 
+ #define DEFAULT_CMD6_TIMEOUT_MS  500
+ 
+@@ -3142,11 +3145,25 @@ int mmc_init(struct mmc *mmc)
+ 
+ 	start = get_timer(0);
+ 
+-	if (!mmc->init_in_progress)
++#ifdef CONFIG_TARGET_X670
++	x670_boot_status("MMC CORE: START INIT");
++#endif
++	if (!mmc->init_in_progress) {
+ 		err = mmc_start_init(mmc);
++#ifdef CONFIG_TARGET_X670
++		x670_boot_status("MMC CORE: OP COND DONE");
++#endif
++	}
+ 
+-	if (!err)
++	if (!err) {
++#ifdef CONFIG_TARGET_X670
++		x670_boot_status("MMC CORE: CARD ENUM START");
++#endif
+ 		err = mmc_complete_init(mmc);
++#ifdef CONFIG_TARGET_X670
++		x670_boot_status("MMC CORE: CARD ENUM DONE");
++#endif
++	}
+ 	if (err) {
+ 		pr_info("%s: %d, time %lu\n", __func__, err, get_timer(start));
+ 		return err;
