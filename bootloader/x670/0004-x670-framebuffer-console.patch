@@ -6,6 +6,7 @@
  #include <asm/io.h>
 +#include <asm/global_data.h>
 +#include <time.h>
++#include <linux/delay.h>
  #include <asm/system.h>
  #include <init.h>
  #include <linux/errno.h>
@@ -26,6 +27,7 @@
 -		      unsigned int scale, u32 color);
 -static void refresh_panel(void);
  static void fill_screen(u32 color);
++static void refresh_panel(void);
 -
 -/* U-Boot requires a console provider even though this port has no UART yet. */
 +static void x670_console_char(char c);
@@ -85,6 +87,18 @@
 +	}
 +}
 +
++static bool x670_wait_panel_idle(void)
++{
++	unsigned int timeout;
++
++	for (timeout = 100000; timeout; timeout--) {
++		if (!(readl(X670_DSI + 0x00c) & BIT(31)))
++			return true;
++		udelay(1);
++	}
++	return false;
++}
++
 +static void x670_flush_console(void)
 +{
 +	if (!x670_display_ready || !x670_log_dirty)
@@ -93,6 +107,7 @@
 +			   X670_FB_BASE + x670_dirty_last * X670_FB_STRIDE);
 +	dsb();
 +	x670_log_dirty = false;
++	refresh_panel();
 +}
 +
 +static void x670_fbcon_clear_row(unsigned int row)
@@ -145,12 +160,10 @@
 +	if (c == '\r') {
 +		x670_fbcon_clear_row(x670_fbcon_row);
 +		x670_fbcon_col = 0;
-+		x670_flush_console();
 +		return;
 +	}
 +	if (c == '\n') {
 +		x670_fbcon_newline();
-+		x670_flush_console();
 +		return;
 +	}
 +	if (c == '\t') {
@@ -291,6 +304,8 @@
 +		"LOG HISTORY  VOL+ OLDER  VOL- NEWER" :
 +		"LOG LIVE  VOL+ OLDER  VOL- NEWER";
 +
++	if (!x670_wait_panel_idle())
++		return;
 +	fill_screen(X670_FBCON_BG);
 +	total = x670_history_total + (x670_history_len ? 1 : 0);
 +	oldest = x670_history_total - x670_history_count;
@@ -321,6 +336,7 @@
 +	dsb();
 +
 +	/* Keep the live cursor synchronized while the user views older lines. */
++	refresh_panel();
 +	x670_fbcon_row = x670_history_total % X670_HISTORY_VISIBLE;
 +	x670_fbcon_col = x670_history_len;
 +}
@@ -374,13 +390,17 @@
 +	if (power && !was_power) {
 +		x670_display_off = !x670_display_off;
 +		if (x670_display_off) {
++			if (!x670_wait_panel_idle())
++				goto power_key_done;
 +			fill_screen(X670_FBCON_BG);
 +			flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +			dsb();
++			refresh_panel();
 +		} else {
 +			x670_history_redraw();
 +		}
 +	}
++power_key_done:
 +	was_up = up;
 +	was_down = down;
 +	was_power = power;
@@ -429,6 +449,8 @@
 +
 +	if (x670_display_off)
 +		return;
++	if (!x670_wait_panel_idle())
++		return;
 +	for (y = y0; y < y0 + 16 * X670_FBCON_SCALE; y++) {
 +		volatile u32 *line = fb + y * (X670_FB_STRIDE / sizeof(u32));
 +		for (x = 0; x < X670_FB_WIDTH; x++)
@@ -450,6 +472,8 @@
 +}
 +static void x670_console_write(const char *s)
 +{
++	if (!x670_wait_panel_idle())
++		return;
 +	while (*s)
 +		x670_console_char(*s++);
 +	x670_draw_footer();
@@ -463,15 +487,21 @@
 +	x670_fbcon_col = 0;
 +	x670_fbcon_row = 0;
 +	x670_log_dirty = false;
++	if (!x670_wait_panel_idle())
++		return;
 +	fill_screen(X670_FBCON_TEST);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
++	refresh_panel();
 +	mdelay(300);
 +	fill_screen(X670_FBCON_BG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
++	refresh_panel();
 +	x670_display_ready = true;
 +	x670_console_write("X670 U-BOOT framebuffer console\n");
++	if (!x670_wait_panel_idle())
++		return;
 +	while (x670_early_count) {
 +		x670_console_char(x670_early_log[x670_early_head]);
 +		x670_early_head = (x670_early_head + 1) % X670_LOG_BUFFER_SIZE;
@@ -532,8 +562,17 @@
 -}
 -
 -static void refresh_panel(void)
-+static void __maybe_unused refresh_panel(void)
++static void refresh_panel(void)
  {
++	unsigned int timeout;
++
++	for (timeout = 100000; timeout; timeout--) {
++		if (!(readl(X670_DSI + 0x00c) & BIT(31)))
++			break;
++		udelay(1);
++	}
++	if (!timeout)
++		return;
  	/* Same six writes that made XNU's X670 early framebuffer visible. */
 @@ -159,15 +304,6 @@
  
