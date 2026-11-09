@@ -255,18 +255,28 @@ index 0000000..1111111 100644
 +}
 diff --git a/common/main.c b/common/main.c
 index 0000000..1111111 100644
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,8 @@
  #ifdef CONFIG_TARGET_X670
  extern void x670_usb_status(const char *status);
 +extern void x670_boot_status(const char *status);
  #endif
++#include <fs.h>
++#include <linux/ctype.h>
  
-@@ -48,6 +48,9 @@ void main_loop(void)
+@@ -48,6 +48,49 @@ void main_loop(void)
  {
  	const char *s;
 +#ifdef CONFIG_TARGET_X670
 +	int ret;
 +	int gpt_ret;
++	struct fs_dir_stream *dir;
++	struct fs_dirent *entry;
++	char filename[FS_DIRENT_NAME_LEN];
++	char *loadaddr_env;
++	ulong loadaddr;
++	loff_t size, read;
++	size_t len;
++	int loaded;
 +#endif
  
 @@ -55,6 +55,9 @@
@@ -333,7 +343,33 @@ index 0000000..1111111 100644
 +	}
 +	if (!ret) {
 +		x670_boot_status("TEST 5: LOAD XNU SHIM FROM FAT");
-+		ret = run_command("fatload mmc 1:1 ${loadaddr} SCORPI~1.IMG", 0);
++		loaded = 0;
++		if (!fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT)) {
++			dir = fs_opendir("/");
++			if (dir) {
++				while ((entry = fs_readdir(dir)) != NULL) {
++					len = strlen(entry->name);
++					if (entry->type != FS_DT_REG || len < 4 || entry->name[len - 4] != '.' ||
++					    tolower(entry->name[len - 3]) != 'i' || tolower(entry->name[len - 2]) != 'm' ||
++					    tolower(entry->name[len - 1]) != 'g')
++						continue;
++					strlcpy(filename, entry->name, sizeof(filename));
++					loaded = 1;
++					break;
++				}
++				fs_closedir(dir);
++			}
++		}
++		if (loaded && !fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT) &&
++		    !fs_size(filename, &size) && size > 0 && (loadaddr_env = env_get("loadaddr"))) {
++			loadaddr = simple_strtoul(loadaddr_env, NULL, 16);
++			loaded = !fs_read(filename, loadaddr, 0, size, &read) && read == size;
++			if (loaded) {
++				env_set_hex("filesize", read);
++				printf("X670: loaded first IMG %s (%llx bytes)\n", filename, (unsigned long long)read);
++			}
++		}
++		ret = !loaded;
 +		if (!ret)
 +			x670_boot_status("XNU SHIM LOADED TO RAM; IOS ROOT STAYS ON SD");
 +		else
