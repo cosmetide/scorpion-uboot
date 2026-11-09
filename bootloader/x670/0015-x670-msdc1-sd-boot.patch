@@ -272,9 +272,7 @@ index 0000000..1111111 100644
 +	struct fs_dir_stream *dir;
 +	struct fs_dirent *entry;
 +	char filename[FS_DIRENT_NAME_LEN];
-+	char *loadaddr_env;
-+	ulong loadaddr;
-+	loff_t size, read;
++	char loadcmd[FS_DIRENT_NAME_LEN + 64];
 +	size_t len;
 +	int loaded;
 +#endif
@@ -360,16 +358,14 @@ index 0000000..1111111 100644
 +				fs_closedir(dir);
 +			}
 +		}
-+		if (loaded && !fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT) &&
-+		    !fs_size(filename, &size) && size > 0 && (loadaddr_env = env_get("loadaddr"))) {
-+			loadaddr = simple_strtoul(loadaddr_env, NULL, 16);
-+			loaded = !fs_read(filename, loadaddr, 0, size, &read) && read == size;
-+			if (loaded) {
-+				env_set_hex("filesize", read);
-+				printf("X670: loaded first IMG %s (%llx bytes)\n", filename, (unsigned long long)read);
-+			}
++		if (loaded) {
++			printf("X670: selected first IMG: %s\n", filename);
++			snprintf(loadcmd, sizeof(loadcmd), "fatload mmc 1:1 ${loadaddr} %s", filename);
++			ret = run_command(loadcmd, 0);
++		} else {
++			printf("X670: no regular .img file in FAT root\n");
++			ret = 1;
 +		}
-+		ret = !loaded;
 +		if (!ret)
 +			x670_boot_status("XNU SHIM LOADED TO RAM; IOS ROOT STAYS ON SD");
 +		else
