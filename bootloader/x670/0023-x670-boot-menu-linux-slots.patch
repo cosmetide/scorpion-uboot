@@ -38,10 +38,10 @@ index 28dad63abf..5623f20448 100644
  		device_type = "memory";
  		reg = <0x0 0x40000000 0x2 0x0>;
 diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
-index c8386c943a..9550c67a38 100644
+index c8386c943a..f489143fc7 100644
 --- a/board/mediatek/x670/x670.c
 +++ b/board/mediatek/x670/x670.c
-@@ -13,6 +13,7 @@
+@@ -13,11 +13,13 @@
  #include <asm/system.h>
  #include <init.h>
  #include <linux/errno.h>
@@ -49,7 +49,13 @@ index c8386c943a..9550c67a38 100644
  #include <linux/delay.h>
  #include <linux/libfdt.h>
  #include <linux/types.h>
-@@ -81,6 +82,15 @@ static unsigned int x670_history_total;
+ #include <g_dnl.h>
+ #include <serial.h>
++#include <watchdog.h>
+ 
+ #include "font.h"
+ 
+@@ -81,6 +83,15 @@ static unsigned int x670_history_total;
  static unsigned int x670_history_back;
  static unsigned int x670_history_ansi_state;
  
@@ -65,7 +71,7 @@ index c8386c943a..9550c67a38 100644
  static int x670_pwrap_read(u16 addr, u16 *value);
  void x670_console_poll(void);
  
-@@ -559,6 +569,104 @@ struct serial_device *default_serial_console(void)
+@@ -559,6 +570,104 @@ struct serial_device *default_serial_console(void)
  	return &x670_serial;
  }
  
@@ -170,7 +176,7 @@ index c8386c943a..9550c67a38 100644
  int board_init(void)
  {
  	return 0;
-@@ -756,10 +864,10 @@ void x670_boot_status(const char *status)
+@@ -756,10 +865,10 @@ void x670_boot_status(const char *status)
  int board_late_init(void)
  {
  	x670_fbcon_init();
