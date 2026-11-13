@@ -9,7 +9,27 @@ attempts USB device mode through the MT6781 MUSB controller, implements the
 MTK USB device-role PHY operation, and exposes U-Boot Fastboot for RAM
 downloads. It also includes HakiOS's in-memory loader command and EFI USB
 device protocol. USB enumeration, the Fastboot-to-loader handoff, and XNU
-startup still need on-device validation; UFS storage is not initialized.
+startup still need on-device validation. X670 uses eMMC for Android A/B and a
+removable SD card for experiments.
+
+The boot screen offers SD `.img` boot, mainline Linux, USB Fastboot, Android
+slot A, Android slot B, and return to Android. Volume keys move and power
+selects; after ten seconds it tries the SD `.img` option. SD boot reads the
+FAT filesystem and does not rewrite the card's partition table.
+
+For Linux, put an arm64 kernel named `Image` and a full X670 device tree named
+`x670.dtb` in the SD card's first FAT partition. Put the Debian root filesystem
+on the second partition. The current command line uses
+`root=/dev/mmcblk1p2`; adjust it in the board menu code if Linux enumerates the
+card differently. The kernel and DTB must describe the X670 hardware and
+enable the SD controller and the root filesystem driver. This U-Boot menu
+only loads the kernel and DTB; it does not create the card layout or Debian
+root filesystem.
+
+The A/B entries update Android's standard boot-control metadata in the eMMC
+`misc` partition. They require valid metadata and leave it untouched if its
+magic or CRC is invalid. The selected slot is rebooted through the existing
+LK/Android path. This does not flash either slot.
 
 ## Build
 

@@ -1,0 +1,498 @@
+diff --git a/arch/arm/dts/x670.dts b/arch/arm/dts/x670.dts
+index 28dad63abf..5623f20448 100644
+--- a/arch/arm/dts/x670.dts
++++ b/arch/arm/dts/x670.dts
+@@ -7,6 +7,11 @@
+ 	#address-cells = <2>;
+ 	#size-cells = <2>;
+ 
++	aliases {
++		mmc0 = &mmc0;
++		mmc1 = &msdc1;
++	};
++
+ 	clk26m: clock-26m {
+ 		compatible = "fixed-clock";
+ 		#clock-cells = <0>;
+@@ -53,6 +58,22 @@
+ 		status = "okay";
+ 	};
+ 
++	/*
++	 * LK has already initialized the soldered eMMC before it loads U-Boot.
++	 * Keep the first probe at 26 MHz and reuse LK's pinmux and power state.
++	 */
++	mmc0: mmc@11230000 {
++		compatible = "mediatek,mt6781-mmc";
++		reg = <0x0 0x11230000 0x0 0x10000>,
++		      <0x0 0x11cd0000 0x0 0x10000>;
++		bus-width = <8>;
++		max-frequency = <26000000>;
++		no-sd;
++		no-sdio;
++		non-removable;
++		status = "okay";
++	};
++
+ 	memory@40000000 {
+ 		device_type = "memory";
+ 		reg = <0x0 0x40000000 0x2 0x0>;
+diff --git a/board/mediatek/x670/x670.c b/board/mediatek/x670/x670.c
+index c8386c943a..9550c67a38 100644
+--- a/board/mediatek/x670/x670.c
++++ b/board/mediatek/x670/x670.c
+@@ -13,6 +13,7 @@
+ #include <asm/system.h>
+ #include <init.h>
+ #include <linux/errno.h>
++#include <watchdog.h>
+ #include <linux/delay.h>
+ #include <linux/libfdt.h>
+ #include <linux/types.h>
+@@ -81,6 +82,15 @@ static unsigned int x670_history_total;
+ static unsigned int x670_history_back;
+ static unsigned int x670_history_ansi_state;
+ 
++static const char *const x670_menu_items[] = {
++	"Boot SD image (.img)",
++	"Boot mainline Linux",
++	"USB Fastboot",
++	"Android slot A",
++	"Android slot B",
++	"Return to Android",
++};
++
+ static int x670_pwrap_read(u16 addr, u16 *value);
+ void x670_console_poll(void);
+ 
+@@ -559,6 +569,104 @@ struct serial_device *default_serial_console(void)
+ 	return &x670_serial;
+ }
+ 
++/*
++ * A small X670 boot chooser. Volume keys move, power selects. The timeout
++ * preserves the previous default of trying the SD payload, but the menu is
++ * always shown first. Android slot changes update the standard A/B metadata
++ * in the eMMC misc partition.
++ */
++static void x670_menu_text(unsigned int row, const char *text, u32 color)
++{
++	unsigned int col;
++	unsigned int x0 = 32;
++	unsigned int y0 = row * 24 * X670_FBCON_SCALE;
++
++	for (col = 0; text[col] && col < X670_FBCON_COLS - 4; col++)
++		draw_char(x0 + col * 8 * X670_FBCON_SCALE, y0, text[col],
++			  X670_FBCON_SCALE, color);
++}
++
++static void x670_menu_render(unsigned int selected, unsigned int seconds)
++{
++	char countdown[48];
++	char line[64];
++	unsigned int row, i;
++
++	if (!x670_display_ready || !x670_wait_panel_idle())
++		return;
++	fill_screen(X670_FBCON_BG);
++	x670_menu_text(2, "X670 BOOT MENU", X670_FBCON_FG);
++	for (i = 0; i < ARRAY_SIZE(x670_menu_items); i++) {
++		row = 5 + i * 2;
++		snprintf(line, sizeof(line), "%c %s", i == selected ? '>' : ' ',
++			 x670_menu_items[i]);
++		x670_menu_text(row, line,
++			       i == selected ? 0xff40c0ffU : X670_FBCON_FG);
++	}
++	x670_menu_text(17, "VOL+ / VOL-: MOVE", X670_FBCON_FG);
++	x670_menu_text(19, "POWER: SELECT", X670_FBCON_FG);
++	snprintf(countdown, sizeof(countdown), "SD AUTO-START IN %u S", seconds);
++	x670_menu_text(21, countdown, X670_FBCON_FG);
++	x670_menu_text(23, "LINUX: FAT Image + x670.dtb; ROOT: SD p2", X670_FBCON_FG);
++	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
++	dsb();
++	refresh_panel();
++}
++
++int x670_boot_menu(void)
++{
++	unsigned int selected = 0;
++	unsigned int start = get_timer(0);
++	unsigned int last_second = ~0U;
++	unsigned int kpd;
++	u16 topstatus;
++	bool was_up, was_down, was_power, up, down, power;
++
++	kpd = readl(X670_KPD_MEM1);
++	was_down = !(kpd & BIT(0));
++	topstatus = 0xffff;
++	was_up = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++		!(topstatus & BIT(3));
++	topstatus = 0xffff;
++	was_power = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++		!(topstatus & BIT(1));
++
++	for (;;) {
++		unsigned int elapsed = get_timer(start);
++		unsigned int second = elapsed < 10000 ? (10000 - elapsed + 999) / 1000 : 0;
++
++		if (second != last_second) {
++			x670_menu_render(selected, second);
++			last_second = second;
++		}
++
++		kpd = readl(X670_KPD_MEM1);
++		down = !(kpd & BIT(0));
++		topstatus = 0xffff;
++		up = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++			!(topstatus & BIT(3));
++		topstatus = 0xffff;
++		power = !x670_pwrap_read(X670_PMIC_TOPSTATUS, &topstatus) &&
++			!(topstatus & BIT(1));
++
++		if (up && !was_up)
++			selected = (selected + ARRAY_SIZE(x670_menu_items) - 1) %
++				ARRAY_SIZE(x670_menu_items);
++		if (down && !was_down)
++			selected = (selected + 1) % ARRAY_SIZE(x670_menu_items);
++		if (power && !was_power)
++			return selected;
++		if (elapsed >= 10000)
++			return 0;
++
++		was_up = up;
++		was_down = down;
++		was_power = power;
++		watchdog_reset();
++		mdelay(25);
++	}
++}
++
+ int board_init(void)
+ {
+ 	return 0;
+@@ -756,10 +864,10 @@ void x670_boot_status(const char *status)
+ int board_late_init(void)
+ {
+ 	x670_fbcon_init();
+-	x670_boot_status("TEST 1: SD POWER/PIN INIT");
++	x670_boot_status("SD POWER/PIN INIT");
+ 	if (x670_sd_prepare())
+-		x670_boot_status("TEST 1: SD INIT FAILED");
++		x670_boot_status("SD INIT FAILED");
+ 	else
+-		x670_boot_status("TEST 1: SD INIT OK");
++		x670_boot_status("SD INIT OK");
+ 	return 0;
+ }
+diff --git a/boot/android_ab.c b/boot/android_ab.c
+index f2b1110aa2..5261158e01 100644
+--- a/boot/android_ab.c
++++ b/boot/android_ab.c
+@@ -376,6 +376,55 @@ int ab_select_slot(struct blk_desc *dev_desc, struct disk_partition *part_info,
+ 	return slot;
+ }
+ 
++int ab_set_active_slot(struct blk_desc *dev_desc,
++		       struct disk_partition *part_info, unsigned int slot)
++{
++	struct bootloader_control *abc = NULL;
++	unsigned int current_slot = NUM_SLOTS;
++	unsigned int i;
++	u32 crc32_le;
++	int ret;
++
++	if (slot >= NUM_SLOTS)
++		return -EINVAL;
++
++	ret = ab_control_create_from_disk(dev_desc, part_info, &abc, 0);
++	if (ret < 0)
++		return ret;
++
++	/* Never initialize or "repair" misc while handling a slot-menu choice. */
++	crc32_le = ab_control_compute_crc(abc);
++	if (abc->magic != BOOT_CTRL_MAGIC ||
++	    abc->version > BOOT_CTRL_VERSION ||
++	    abc->nb_slot != NUM_SLOTS || abc->crc32_le != crc32_le) {
++		log_err("ANDROID: Refusing slot change: invalid misc A/B metadata\n");
++		free(abc);
++		return -ENODATA;
++	}
++
++	if (abc->slot_suffix[0] == '_' &&
++	    (abc->slot_suffix[1] == 'a' || abc->slot_suffix[1] == 'b'))
++		current_slot = abc->slot_suffix[1] - 'a';
++
++	/* Match Android BootControl::SetActiveBootSlot semantics. */
++	for (i = 0; i < NUM_SLOTS; i++) {
++		if (i != slot && abc->slot_info[i].priority >= 15)
++			abc->slot_info[i].priority = 14;
++	}
++	abc->slot_info[slot].priority = 15;
++	abc->slot_info[slot].tries_remaining = 6;
++	if (slot != current_slot)
++		abc->slot_info[slot].verity_corrupted = 0;
++	abc->crc32_le = ab_control_compute_crc(abc);
++
++	ret = ab_control_store(dev_desc, part_info, abc, 0);
++	free(abc);
++	if (ret < 0)
++		return ret;
++
++	return 0;
++}
++
+ int ab_dump_abc(struct blk_desc *dev_desc, struct disk_partition *part_info)
+ {
+ 	struct bootloader_control *abc;
+diff --git a/common/main.c b/common/main.c
+index de7b713442..17183faf30 100644
+--- a/common/main.c
++++ b/common/main.c
+@@ -17,13 +17,17 @@
+ #include <fdtdec.h>
+ #include <init.h>
+ #include <net.h>
++#include <part.h>
+ #include <version_string.h>
+ #include <efi_loader.h>
+ #include <event.h>
+ 
+ #ifdef CONFIG_TARGET_X670
++#include <android_ab.h>
++#include <blk.h>
+ extern void x670_usb_status(const char *status);
+ extern void x670_boot_status(const char *status);
++extern int x670_boot_menu(void);
+ #endif
+ #include <fs.h>
+ #include <linux/ctype.h>
+@@ -51,8 +55,10 @@ void main_loop(void)
+ {
+ 	const char *s;
+ #ifdef CONFIG_TARGET_X670
+-	int ret;
+-	int gpt_ret;
++	int ret = 0;
++	int choice;
++	struct blk_desc *emmc;
++	struct disk_partition misc;
+ 	struct fs_dir_stream *dir;
+ 	struct fs_dirent *entry;
+ 	char filename[FS_DIRENT_NAME_LEN];
+@@ -68,68 +74,64 @@ void main_loop(void)
+ 	bootstage_mark_name(BOOTSTAGE_ID_MAIN_LOOP, "main_loop");
+ 
+ #ifdef CONFIG_TARGET_X670
+-	x670_boot_status("SD: SELECT MMC1 (MSDC1)");
+-	ret = run_command("mmc dev 1", 0);
+-	if (!ret)
+-		x670_boot_status("SD: MMC1 SELECTED (MSDC1)");
+-	else
+-		x670_boot_status("SD: MMC1 SELECT FAILED");
+-	if (!ret) {
+-		x670_boot_status("TEST 4: RESCAN MMC1");
+-		ret = run_command("mmc rescan", 0);
+-		if (ret)
+-			x670_boot_status("SD: RESCAN FAILED");
+-	}
+-	if (!ret) {
+-		x670_boot_status("SD: READ FAT PARTITION START");
+-		if (run_command("mmc read ${loadaddr} 0x800 1", 0))
+-			x670_boot_status("SD: RAW BLOCK READ FAILED");
+-		else {
+-			x670_boot_status("SD: RAW BLOCK READ OK; SECTOR DATA:");
+-			run_command("md.b ${loadaddr} 0x40", 0);
+-		}
+-		x670_boot_status("SD: FAT FILESYSTEM INFO");
+-		x670_boot_status("SD: GPT DISK GUID CHECK");
+-		gpt_ret = run_command("gpt guid mmc 1", 0);
+-		if (gpt_ret) {
+-			x670_boot_status("SD: TRY GPT BACKUP REPAIR");
+-			run_command("gpt repair mmc 1", 0);
+-			run_command("mmc rescan", 0);
+-			gpt_ret = run_command("gpt guid mmc 1", 0);
+-		}
+-		if (gpt_ret) {
+-			x670_boot_status("SD: REBUILD GPT METADATA ONLY");
+-			gpt_ret = run_command("gpt write mmc 1 'uuid_disk=3b4d9ca1-9116-4e7e-9c3c-c69c74ed7039;name=SCORPION_BOOT,start=1048576,size=1073741824,type=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7,uuid=0ae90a76-0ff8-47ea-af71-75ab8d5e9140;name=iosroot,start=2147483648,size=17179869184,type=48465300-0000-11aa-aa11-00306543ecac,uuid=261b4ae7-37f3-471c-a46d-4dbc555799b6;'", 0);
+-			if (!gpt_ret) {
+-				x670_boot_status("SD: GPT METADATA REBUILT; FILE DATA PRESERVED");
+-				run_command("mmc rescan", 0);
+-				gpt_ret = run_command("gpt guid mmc 1", 0);
+-			}
++	choice = x670_boot_menu();
++	if (choice == 1) {
++		/* FAT p1: arm64 Image + full x670.dtb. ext4 rootfs lives on p2. */
++		x670_boot_status("LINUX: LOADING IMAGE FROM SD FAT");
++		ret = run_command("mmc dev 1", 0);
++		if (!ret)
++			ret = run_command("mmc rescan", 0);
++		if (!ret)
++			ret = run_command("fatload mmc 1:1 0x48000000 Image", 0);
++		if (!ret)
++			ret = run_command("fatload mmc 1:1 0x47000000 x670.dtb", 0);
++		if (!ret)
++			ret = run_command("setenv bootargs console=ttyS0,921600n8 earlycon root=/dev/mmcblk1p2 rootwait rw", 0);
++		if (!ret) {
++			x670_boot_status("LINUX: STARTING KERNEL");
++			ret = run_command("booti 0x48000000 - 0x47000000", 0);
+ 		}
+-		x670_boot_status("SD: GPT HEADER READBACK LBA1");
+-		if (!run_command("mmc read ${loadaddr} 1 1", 0))
+-			run_command("md.b ${loadaddr} 0x40", 0);
+-		x670_boot_status("SD: GPT BASIC VERIFY");
+-		run_command("gpt verify mmc 1", 0);
+-		if (run_command("fatinfo mmc 1:1", 0))
+-			x670_boot_status("SD: FATINFO FAILED");
+-	}
+-	if (!ret) {
+-		x670_boot_status("SD: PARTITION TABLE");
+-		ret = run_command("mmc part", 0);
+ 		if (ret)
+-			x670_boot_status("SD: PARTITION LIST FAILED");
+-	}
+-	if (!ret) {
+-		x670_boot_status("SD: FAT ROOT DIRECTORY");
+-		ret = run_command("fatls mmc 1:1", 0);
+-		if (ret)
+-			x670_boot_status("SD: FAT ROOT LIST FAILED");
+-	}
+-	if (!ret) {
+-		x670_boot_status("TEST 5: LOAD XNU SHIM FROM FAT");
++			x670_boot_status("LINUX BOOT FAILED; CHECK FAT FILES / SD ROOTFS");
++	} else if (choice == 2) {
++		x670_usb_status("USB: FASTBOOT ENTRY");
++		cli_simple_run_command("fastboot usb 0", 0);
++		x670_usb_status("USB: FASTBOOT EXITED");
++	} else if (choice == 3 || choice == 4) {
++		unsigned int slot = choice - 3;
++
++		x670_boot_status(slot ? "Setting Android slot B" :
++				 "Setting Android slot A");
++		ret = run_command("mmc dev 0", 0);
++		if (!ret)
++			ret = run_command("mmc rescan", 0);
++		emmc = ret ? NULL : blk_get_dev("mmc", 0);
++		if (!ret && !emmc)
++			ret = -ENODEV;
++		if (!ret)
++			ret = part_get_info_by_name(emmc, "misc", &misc);
++		if (!ret)
++			ret = ab_set_active_slot(emmc, &misc, slot);
++		if (!ret) {
++			x670_boot_status("Android slot updated; rebooting");
++			run_command("reset", 0);
++		} else {
++			x670_boot_status("Slot update failed; misc was not repaired");
++		}
++	} else if (choice == 5) {
++		x670_boot_status("Returning to stock LK / Android");
++		run_command("reset", 0);
++	} else {
++		x670_boot_status("SD: SELECT MMC1 (MSDC1)");
++		ret = run_command("mmc dev 1", 0);
++		if (!ret)
++			ret = run_command("mmc rescan", 0);
++		if (!ret)
++			x670_boot_status("SD: CARD READY; READING FAT ONLY");
++		else
++			x670_boot_status("SD: CARD NOT READY");
+ 		loaded = 0;
+-		if (!fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT)) {
++		if (!ret && !fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT)) {
+ 			dir = fs_opendir("/");
+ 			if (dir) {
+ 				while ((entry = fs_readdir(dir)) != NULL) {
+@@ -138,6 +140,11 @@ void main_loop(void)
+ 					    tolower(entry->name[len - 3]) != 'i' || tolower(entry->name[len - 2]) != 'm' ||
+ 					    tolower(entry->name[len - 1]) != 'g')
+ 						continue;
++					/* Keep the filename safe for the U-Boot command parser. */
++					if (strspn(entry->name,
++						   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != len ||
++					    len >= sizeof(filename))
++						continue;
+ 					strlcpy(filename, entry->name, sizeof(filename));
+ 					loaded = 1;
+ 					break;
+@@ -154,21 +161,14 @@ void main_loop(void)
+ 			ret = 1;
+ 		}
+ 		if (!ret)
+-			x670_boot_status("XNU SHIM LOADED TO RAM; IOS ROOT STAYS ON SD");
++			x670_boot_status("SD IMAGE LOADED; STARTING IT");
+ 		else
+-			x670_boot_status("SD: XNU SHIM FILE LOAD FAILED");
+-	}
+-	if (!ret) {
+-		x670_boot_status("TEST 6: START XNU SHIM");
+-		ret = run_command("bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}", 0);
++			x670_boot_status("SD: NO USABLE .IMG FOUND");
++		if (!ret)
++			ret = run_command("bootm ${loadaddr} ${loadaddr} ${fdtcontroladdr}", 0);
++		if (ret)
++			x670_boot_status("SD BOOT FAILED; USE MENU TO RETRY OR FASTBOOT");
+ 	}
+-	if (ret)
+-		x670_boot_status("SD BOOT STOPPED - NO XNU HANDOFF");
+-	else
+-		x670_boot_status("TEST 7: BOOTM RETURNED");
+-	x670_usb_status("USB: FASTBOOT ENTRY");
+-	cli_simple_run_command("fastboot usb 0", 0);
+-	x670_usb_status("USB: FASTBOOT EXITED");
+ #endif
+ 
+ 	if (IS_ENABLED(CONFIG_VERSION_VARIABLE))
+diff --git a/configs/x670_defconfig b/configs/x670_defconfig
+index 17fbe01eed..f1567a347a 100644
+--- a/configs/x670_defconfig
++++ b/configs/x670_defconfig
+@@ -23,12 +23,15 @@ CONFIG_BLK=y
+ CONFIG_EFI_PARTITION=y
+ CONFIG_CMD_GPT=y
+ CONFIG_PARTITION_TYPE_GUID=y
++CONFIG_ANDROID_AB=y
++CONFIG_CMD_BCB=y
+ CONFIG_MMC=y
+ CONFIG_MMC_MTK=y
+ CONFIG_CMD_MMC=y
+ CONFIG_CMD_FAT=y
+ CONFIG_ANDROID_BOOT_IMAGE=y
+ CONFIG_CMD_BOOTM=y
++CONFIG_CMD_BOOTI=y
+ CONFIG_EFI_LOADER=y
+ CONFIG_EFI_BINARY_EXEC=y
+ CONFIG_CMD_BOOTEFI=y
+@@ -60,7 +63,6 @@ CONFIG_FASTBOOT_OEM_RUN=y
+ CONFIG_FASTBOOT_CMD_OEM_CONSOLE=y
+ # CONFIG_DISPLAY_BOARDINFO is not set
+ # CONFIG_CMD_BOOTD is not set
+-# CONFIG_CMD_BOOTI is not set
+ # CONFIG_CMD_ELF is not set
+ # CONFIG_CMD_GO is not set
+ # CONFIG_CMD_XIMG is not set
+diff --git a/include/android_ab.h b/include/android_ab.h
+index 838230e06f..883e105683 100644
+--- a/include/android_ab.h
++++ b/include/android_ab.h
+@@ -36,6 +36,20 @@ struct disk_partition;
+ int ab_select_slot(struct blk_desc *dev_desc, struct disk_partition *part_info,
+                    bool dec_tries);
+ 
++/**
++ * ab_set_active_slot() - mark one Android slot as the next preferred boot
++ *
++ * @dev_desc: device containing the misc partition
++ * @part_info: misc partition information
++ * @slot: zero for slot A, one for slot B
++ *
++ * Updates only valid Android A/B metadata. Invalid metadata is rejected and
++ * left untouched.
++ * Return: 0 on success or a negative error code
++ */
++int ab_set_active_slot(struct blk_desc *dev_desc,
++                       struct disk_partition *part_info, unsigned int slot);
++
+ /**
+  * ab_dump_abc() - Dump ABC information for specific partition.
+  *
