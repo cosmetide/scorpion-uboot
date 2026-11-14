@@ -360,6 +360,12 @@ index de7b713442..17183faf30 100644
 +				printf("EFI: file not found/readable rc=%d\n", ret);
 +		}
 +		if (!ret) {
++			/* fs_size() closes the active filesystem, so select it again. */
++			ret = fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT);
++			if (ret)
++				printf("EFI: FAT reselect failed rc=%d\n", ret);
++		}
++		if (!ret) {
 +			printf("EFI: reading %llu bytes at 0x50000000\n", efi_file_size);
 +			ret = fs_read("EFI/BOOT/BOOTAA64.EFI", 0x50000000,
 +				      0, efi_file_size, &efi_bytes_read);
