@@ -12,10 +12,14 @@ device protocol. USB enumeration, the Fastboot-to-loader handoff, and XNU
 startup still need on-device validation. X670 uses eMMC for Android A/B and a
 removable SD card for experiments.
 
-The boot screen offers SD `.img` boot, mainline Linux, USB Fastboot, Android
-slot A, Android slot B, and return to Android. Volume keys move and power
-selects; after ten seconds it tries the SD `.img` option. SD boot reads the
-FAT filesystem and does not rewrite the card's partition table.
+The boot screen offers Windows EFI from SD, SD `.img` boot, mainline Linux,
+USB Fastboot, Android slot A, Android slot B, and return to Android. Volume
+keys move and power selects; after ten seconds it loads
+`EFI/BOOT/BOOTAA64.EFI` from the first SD FAT partition and launches it with
+U-Boot's `bootefi`. This reads the FAT filesystem and does not rewrite the
+card's partition table. Windows PE may still require an ACPI-producing EFI
+shim; this change only loads the EFI application and passes the X670 device
+tree.
 
 For Linux, put an arm64 kernel named `Image` and a full X670 device tree named
 `x670.dtb` in the SD card's first FAT partition. Put the Debian root filesystem

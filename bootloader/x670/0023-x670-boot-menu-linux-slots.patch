@@ -62,6 +62,7 @@ index c8386c943a..b80ca45631 100644
  static unsigned int x670_history_ansi_state;
  
 +static const char *const x670_menu_items[] = {
++	"Boot Windows EFI from SD",
 +	"Boot SD image (.img)",
 +	"Boot mainline Linux",
 +	"USB Fastboot",
@@ -88,9 +89,8 @@ index c8386c943a..b80ca45631 100644
  
 +/*
 + * A small X670 boot chooser. Volume keys move, power selects. The timeout
-+ * preserves the previous default of trying the SD payload, but the menu is
-+ * always shown first. Android slot changes update the standard A/B metadata
-+ * in the eMMC misc partition.
++ * defaults to starting the Windows EFI loader from SD. Android slot changes
++ * update the standard A/B metadata in the eMMC misc partition.
 + */
 +static void x670_menu_text(unsigned int row, const char *text, u32 color)
 +{
@@ -120,11 +120,11 @@ index c8386c943a..b80ca45631 100644
 +		x670_menu_text(row, line,
 +			       i == selected ? 0xff40c0ffU : X670_FBCON_FG);
 +	}
-+	x670_menu_text(17, "VOL+ / VOL-: MOVE", X670_FBCON_FG);
-+	x670_menu_text(19, "POWER: SELECT", X670_FBCON_FG);
-+	snprintf(countdown, sizeof(countdown), "SD AUTO-START IN %u S", seconds);
-+	x670_menu_text(21, countdown, X670_FBCON_FG);
-+	x670_menu_text(23, "LINUX: FAT Image + x670.dtb; ROOT: SD p2", X670_FBCON_FG);
++	x670_menu_text(19, "VOL+ / VOL-: MOVE", X670_FBCON_FG);
++	x670_menu_text(21, "POWER: SELECT", X670_FBCON_FG);
++	snprintf(countdown, sizeof(countdown), "EFI SD AUTO-START IN %u S", seconds);
++	x670_menu_text(23, countdown, X670_FBCON_FG);
++	x670_menu_text(25, "LINUX: FAT Image + x670.dtb; ROOT: SD p2", X670_FBCON_FG);
 +	flush_dcache_range(X670_FB_BASE, X670_FB_BASE + X670_FB_SIZE);
 +	dsb();
 +	refresh_panel();
@@ -338,7 +338,23 @@ index de7b713442..17183faf30 100644
 -				gpt_ret = run_command("gpt guid mmc 1", 0);
 -			}
 +	choice = x670_boot_menu();
-+	if (choice == 1) {
++	if (choice == 0) {
++		/* Start the ARM64 EFI boot manager from the first FAT ESP on SD. */
++		x670_boot_status("EFI: SELECT SD CONTROLLER");
++		ret = run_command("mmc dev 1", 0);
++		if (!ret)
++			ret = run_command("mmc rescan", 0);
++		if (!ret)
++			x670_boot_status("EFI: LOADING BOOTAA64.EFI");
++		if (!ret)
++			ret = run_command("fatload mmc 1:1 ${kernel_addr_r} EFI/BOOT/BOOTAA64.EFI", 0);
++		if (!ret) {
++			x670_boot_status("EFI: STARTING SD LOADER");
++			ret = run_command("bootefi ${kernel_addr_r} ${fdtcontroladdr}", 0);
++		}
++		if (ret)
++			x670_boot_status("EFI BOOT FAILED; CHECK SD ESP / LOADER");
++	} else if (choice == 2) {
 +		/* FAT p1: arm64 Image + full x670.dtb. ext4 rootfs lives on p2. */
 +		x670_boot_status("LINUX: LOADING IMAGE FROM SD FAT");
 +		ret = run_command("mmc dev 1", 0);
@@ -377,12 +393,12 @@ index de7b713442..17183faf30 100644
 -	if (!ret) {
 -		x670_boot_status("TEST 5: LOAD XNU SHIM FROM FAT");
 +			x670_boot_status("LINUX BOOT FAILED; CHECK FAT FILES / SD ROOTFS");
-+	} else if (choice == 2) {
++	} else if (choice == 3) {
 +		x670_usb_status("USB: FASTBOOT ENTRY");
 +		cli_simple_run_command("fastboot usb 0", 0);
 +		x670_usb_status("USB: FASTBOOT EXITED");
-+	} else if (choice == 3 || choice == 4) {
-+		unsigned int slot = choice - 3;
++	} else if (choice == 4 || choice == 5) {
++		unsigned int slot = choice - 4;
 +
 +		x670_boot_status(slot ? "Setting Android slot B" :
 +				 "Setting Android slot A");
@@ -402,7 +418,7 @@ index de7b713442..17183faf30 100644
 +		} else {
 +			x670_boot_status("Slot update failed; misc was not repaired");
 +		}
-+	} else if (choice == 5) {
++	} else if (choice == 6) {
 +		x670_boot_status("Returning to stock LK / Android");
 +		run_command("reset", 0);
 +	} else {
