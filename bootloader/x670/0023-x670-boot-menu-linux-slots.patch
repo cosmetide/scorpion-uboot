@@ -342,45 +342,17 @@ index de7b713442..17183faf30 100644
 -			}
 +	choice = x670_boot_menu();
 +	if (choice == 0) {
-+		/* Start the ARM64 EFI boot manager from the first FAT ESP on SD. */
++		/* Let EFI enumerate the SD FAT volume and resolve its fallback path. */
 +		x670_boot_status("EFI: SELECT SD CONTROLLER");
 +		ret = run_command("mmc dev 1", 0);
 +		if (!ret)
 +			ret = run_command("mmc rescan", 0);
-+		if (!ret)
-+			x670_boot_status("EFI: LOADING BOOTAA64.EFI");
 +		if (!ret) {
-+			ret = fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT);
-+			if (ret)
-+				printf("EFI: FAT partition select failed rc=%d\n", ret);
-+		}
-+		if (!ret) {
-+			ret = fs_size("EFI/BOOT/BOOTAA64.EFI", &efi_file_size);
-+			if (ret)
-+				printf("EFI: file not found/readable rc=%d\n", ret);
-+		}
-+		if (!ret) {
-+			/* fs_size() closes the active filesystem, so select it again. */
-+			ret = fs_set_blk_dev("mmc", "1:1", FS_TYPE_FAT);
-+			if (ret)
-+				printf("EFI: FAT reselect failed rc=%d\n", ret);
-+		}
-+		if (!ret) {
-+			printf("EFI: reading %llu bytes at 0x50000000\n", efi_file_size);
-+			ret = fs_read("EFI/BOOT/BOOTAA64.EFI", 0x50000000,
-+				      0, efi_file_size, &efi_bytes_read);
-+			if (ret)
-+				printf("EFI: file read failed rc=%d\n", ret);
-+		}
-+		if (!ret)
-+			efi_set_bootdev("mmc", "1:1", "EFI/BOOT/BOOTAA64.EFI",
-+					map_sysmem(0x50000000, 0), efi_bytes_read);
-+		if (!ret) {
-+			x670_boot_status("EFI: STARTING SD LOADER");
-+			ret = run_command("bootefi 0x50000000 ${fdtcontroladdr}", 0);
++			x670_boot_status("EFI: STARTING SD BOOT MANAGER");
++			ret = run_command("bootefi bootmgr ${fdtcontroladdr}", 0);
 +		}
 +		if (ret)
-+			x670_boot_status("EFI BOOT FAILED; CHECK SD ESP / LOADER");
++			x670_boot_status("EFI BOOT MANAGER FAILED; CHECK SD ESP / BCD");
 +	} else if (choice == 2) {
 +		/* FAT p1: arm64 Image + full x670.dtb. ext4 rootfs lives on p2. */
 +		x670_boot_status("LINUX: LOADING IMAGE FROM SD FAT");
@@ -523,6 +495,7 @@ index 17fbe01eed..f1567a347a 100644
  CONFIG_EFI_LOADER=y
  CONFIG_EFI_BINARY_EXEC=y
  CONFIG_CMD_BOOTEFI=y
++CONFIG_CMD_BOOTEFI_BOOTMGR=y
 @@ -60,7 +63,6 @@ CONFIG_FASTBOOT_OEM_RUN=y
  CONFIG_FASTBOOT_CMD_OEM_CONSOLE=y
  # CONFIG_DISPLAY_BOARDINFO is not set

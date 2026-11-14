@@ -69,6 +69,7 @@ jobs:
           grep -q "^CONFIG_CMD_FAT=y$" u-boot/.config
           grep -q "^CONFIG_EFI_LOADER=y$" u-boot/.config
           grep -q "^CONFIG_CMD_BOOTEFI=y$" u-boot/.config
+          grep -q "^CONFIG_CMD_BOOTEFI_BOOTMGR=y$" u-boot/.config
           grep -q "^CONFIG_CMD_GPT=y$" u-boot/.config
           grep -q "^CONFIG_EFI_PARTITION=y$" u-boot/.config
           grep -q "^CONFIG_PARTITION_TYPE_GUID=y$" u-boot/.config
