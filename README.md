@@ -59,6 +59,13 @@ python tools/bootimg.py repack C:\path\to\stock-boot.img `
 
 This only creates an image file. It does not flash or reboot the phone.
 
+## SD boot behavior
+
+The X670 build scans the root of the first FAT partition on MSDC1 for the
+first regular `.img` file, loads it into RAM, and starts it with U-Boot `bootm`
+using the retained device tree. It does not show the boot device chooser. Keep
+only the intended image in the FAT root; the card preparation script names it
+`scorpion-boot.img`.
 ## Next work
 
 The HakiOS command accepts an HKUB container from Fastboot's high-RAM download

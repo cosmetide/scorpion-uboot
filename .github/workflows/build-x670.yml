@@ -52,23 +52,6 @@ jobs:
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0018-x670-mmc-op-command-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0019-x670-mmc-power-cycle-trace.patch"
           git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0022-x670-bypass-cmd0-settle.patch"
-          git -C u-boot apply --recount "$GITHUB_WORKSPACE/bootloader/x670/0023-x670-boot-menu-linux-slots.patch"
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("u-boot/configs/x670_defconfig")
-          config = path.read_text()
-          changes = [
-              ("CONFIG_PARTITION_TYPE_GUID=y\n", "CONFIG_ANDROID_AB=y\nCONFIG_CMD_BCB=y\n"),
-              ("CONFIG_CMD_BOOTM=y\n", "CONFIG_CMD_BOOTI=y\n"),
-              ("CONFIG_CMD_BOOTEFI=y\n", "CONFIG_CMD_BOOTEFI_BOOTMGR=y\n"),
-          ]
-          for marker, addition in changes:
-              if config.count(marker) != 1:
-                  raise SystemExit(f"Expected one {marker.strip()} in x670_defconfig")
-              config = config.replace(marker, marker + addition, 1)
-          config = config.replace("# CONFIG_CMD_BOOTI is not set\n", "")
-          path.write_text(config)
-          PY
 
       - name: Configure and build
         run: |
@@ -78,14 +61,11 @@ jobs:
           grep -q "^CONFIG_DM_USB_GADGET=y$" u-boot/.config
           grep -q "^CONFIG_USB_FUNCTION_FASTBOOT=y$" u-boot/.config
           grep -q "^CONFIG_CMD_FASTBOOT=y$" u-boot/.config
-          grep -q "^CONFIG_CMD_BOOTI=y$" u-boot/.config
-          grep -q "^CONFIG_ANDROID_AB=y$" u-boot/.config
           grep -q "^CONFIG_MMC=y$" u-boot/.config
           grep -q "^CONFIG_MMC_MTK=y$" u-boot/.config
           grep -q "^CONFIG_CMD_FAT=y$" u-boot/.config
           grep -q "^CONFIG_EFI_LOADER=y$" u-boot/.config
           grep -q "^CONFIG_CMD_BOOTEFI=y$" u-boot/.config
-          grep -q "^CONFIG_CMD_BOOTEFI_BOOTMGR=y$" u-boot/.config
           grep -q "^CONFIG_CMD_GPT=y$" u-boot/.config
           grep -q "^CONFIG_EFI_PARTITION=y$" u-boot/.config
           grep -q "^CONFIG_PARTITION_TYPE_GUID=y$" u-boot/.config
